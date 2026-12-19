@@ -2,8 +2,8 @@ const CACHE_NAME = 'weekly-dinner-v3.3.0';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=3.3.0',
+  './app.js?v=3.3.0',
   './cloudDb.js',
   './manifest.json'
 ];

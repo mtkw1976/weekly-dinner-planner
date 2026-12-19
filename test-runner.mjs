@@ -13,7 +13,8 @@ const mimeTypes = {
 
 const server = createServer(async (req, res) => {
   try {
-    let filePath = join(process.cwd(), req.url === '/' ? 'index.html' : req.url);
+    const cleanUrl = (req.url || '/').split('?')[0];
+    let filePath = join(process.cwd(), cleanUrl === '/' ? 'index.html' : cleanUrl);
     const ext = extname(filePath);
     const content = await readFile(filePath);
     res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'text/plain' });
