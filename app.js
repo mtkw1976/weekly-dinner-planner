@@ -1135,7 +1135,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.3.2',
+      version: '3.3.3',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -2436,26 +2436,26 @@ async function fetchGeminiSeasonalDish() {
   const startedAt = Date.now();
   const timeoutId = setTimeout(() => {
     abortController.abort(new Error('timeout'));
-  }, 30000);
+  }, 90000);
 
   const progressTimerId = setInterval(() => {
     if (!state.geminiLoading) return;
     state.geminiElapsedSec = Math.floor((Date.now() - startedAt) / 1000);
     if (state.geminiProgressPercent < 35) {
-      state.geminiProgressPercent = Math.min(35, state.geminiProgressPercent + 8);
+      state.geminiProgressPercent = Math.min(35, state.geminiProgressPercent + 5);
       state.geminiProgressText = `${season}の旬の食材を選定中...`;
     } else if (state.geminiProgressPercent < 65) {
-      state.geminiProgressPercent = Math.min(65, state.geminiProgressPercent + 6);
+      state.geminiProgressPercent = Math.min(65, state.geminiProgressPercent + 3);
       state.geminiProgressText = `簡単レシピを考案中...`;
     } else if (state.geminiProgressPercent < 88) {
-      state.geminiProgressPercent = Math.min(88, state.geminiProgressPercent + 3);
+      state.geminiProgressPercent = Math.min(88, state.geminiProgressPercent + 2);
       state.geminiProgressText = `食材リストを整理中...`;
     } else if (state.geminiProgressPercent < 95) {
       state.geminiProgressPercent += 1;
       state.geminiProgressText = `まもなく完了します...`;
     }
     updateGeminiProgressUI();
-  }, 600);
+  }, 1000);
 
   try {
     const storesList = (state.stores || []).map((s) => `${s.id}:${s.name}`).join(', ');
@@ -2569,7 +2569,7 @@ async function fetchGeminiSeasonalDish() {
     if (err && err.name === 'AbortError') {
       const reason = abortController.signal.reason;
       if (reason instanceof Error && reason.message === 'timeout') {
-        state.geminiError = '応答がタイムアウトしました（30秒）。もう一度お試しください。';
+        state.geminiError = '応答がタイムアウトしました（90秒）。もう一度お試しください。';
       } else {
         state.geminiError = '';
       }
