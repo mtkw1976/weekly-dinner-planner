@@ -64,7 +64,7 @@ server.listen(8080, async () => {
     // SECTION 1: SYSTEM INITIALIZATION & VERSION VERIFICATION
     console.log('--- 1. SYSTEM INITIALIZATION & VERSION ---');
     const versionText = await page.locator('.version-badge').innerText();
-    assertTest('App Version Badge', versionText === 'v3.3.1', `Version = ${versionText}`);
+    assertTest('App Version Badge', versionText === 'v3.3.2', `Version = ${versionText}`);
     assertTest('Uncaught JS Page Errors', pageErrors.length === 0, `Error count = ${pageErrors.length}`);
 
     const plannerCardsCount = await page.locator('.dinner-card').count();
@@ -672,8 +672,9 @@ server.listen(8080, async () => {
     await page.click('[data-tab="planner"]');
     await page.waitForTimeout(200);
 
-    // Check Gemini API Seasonal Dish Suggestion (Mocked REST API)
+    // Check Gemini API Seasonal Dish Suggestion (Mocked REST API with slight delay to verify progress bar)
     await context.route(/generativelanguage\.googleapis\.com/, async (route) => {
+      await new Promise((r) => setTimeout(r, 150));
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -707,6 +708,9 @@ server.listen(8080, async () => {
     await page.click('[data-tab="planner"]');
     await page.waitForTimeout(150);
     await page.click('#planner-gemini-suggestion .gemini-fetch-btn');
+    await page.waitForTimeout(40);
+    const progressBarVisible = await page.locator('#planner-gemini-suggestion .gemini-progress-bar').isVisible();
+    assertTest('Gemini Loading Progress Bar Visible', progressBarVisible);
     await page.waitForTimeout(250);
 
     const geminiTitleVisible = await page.locator('#planner-gemini-suggestion .gemini-dish-title:has-text("冬野菜と鮭の簡単クリーム煮")').isVisible();

@@ -471,7 +471,11 @@ class AppState {
     this.geminiLoading = false;
     this.geminiError = '';
     this.geminiRecentTitles = [];
-    this.geminiResolvedModel = '';
+    this.geminiResolvedModel = localStorage.getItem('gemini_resolved_model') || '';
+    this.geminiProgressPercent = 0;
+    this.geminiProgressText = '';
+    this.geminiElapsedSec = 0;
+    this.geminiAbortController = null;
     this.rankingSearchQuery = '';
     this.suggestionMinDays = 14;
     this.suggestionsCollapsed = localStorage.getItem('suggestions_collapsed') === 'true';
@@ -1131,7 +1135,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.3.1',
+      version: '3.3.2',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -2339,8 +2343,8 @@ function parseGeminiJsonPayload(rawText) {
   return JSON.parse(cleaned);
 }
 
-async function resolveAvailableGeminiModels(apiKey) {
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+async function resolveAvailableGeminiModels(apiKey, signal) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, { signal });
   if (!res.ok) return [];
   const data = await res.json();
   const models = Array.isArray(data && data.models) ? data.models : [];
@@ -2376,11 +2380,12 @@ async function resolveAvailableGeminiModels(apiKey) {
   return candidates;
 }
 
-async function callGeminiGenerateContent(apiKey, modelName, prompt) {
+async function callGeminiGenerateContent(apiKey, modelName, prompt, signal) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   return fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -2388,6 +2393,21 @@ async function callGeminiGenerateContent(apiKey, modelName, prompt) {
         temperature: 0.9
       }
     })
+  });
+}
+
+function updateGeminiProgressUI() {
+  document.querySelectorAll('.gemini-progress-bar').forEach((bar) => {
+    bar.style.width = `${state.geminiProgressPercent}%`;
+  });
+  document.querySelectorAll('.gemini-progress-percent').forEach((el) => {
+    el.innerText = `${state.geminiProgressPercent}%`;
+  });
+  document.querySelectorAll('.gemini-progress-label').forEach((el) => {
+    el.innerText = state.geminiProgressText;
+  });
+  document.querySelectorAll('.gemini-progress-elapsed').forEach((el) => {
+    el.innerText = `${state.geminiElapsedSec}秒経過`;
   });
 }
 
@@ -2399,12 +2419,45 @@ async function fetchGeminiSeasonalDish() {
     return;
   }
 
+  if (state.geminiAbortController) {
+    state.geminiAbortController.abort();
+  }
+  const abortController = new AbortController();
+  state.geminiAbortController = abortController;
+
+  const { month, season } = getCurrentSeasonInfo();
   state.geminiLoading = true;
   state.geminiError = '';
+  state.geminiProgressPercent = 12;
+  state.geminiProgressText = `Gemini に接続中...`;
+  state.geminiElapsedSec = 0;
   renderGeminiSuggestionContainers();
 
+  const startedAt = Date.now();
+  const timeoutId = setTimeout(() => {
+    abortController.abort(new Error('timeout'));
+  }, 30000);
+
+  const progressTimerId = setInterval(() => {
+    if (!state.geminiLoading) return;
+    state.geminiElapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+    if (state.geminiProgressPercent < 35) {
+      state.geminiProgressPercent = Math.min(35, state.geminiProgressPercent + 8);
+      state.geminiProgressText = `${season}の旬の食材を選定中...`;
+    } else if (state.geminiProgressPercent < 65) {
+      state.geminiProgressPercent = Math.min(65, state.geminiProgressPercent + 6);
+      state.geminiProgressText = `簡単レシピを考案中...`;
+    } else if (state.geminiProgressPercent < 88) {
+      state.geminiProgressPercent = Math.min(88, state.geminiProgressPercent + 3);
+      state.geminiProgressText = `食材リストを整理中...`;
+    } else if (state.geminiProgressPercent < 95) {
+      state.geminiProgressPercent += 1;
+      state.geminiProgressText = `まもなく完了します...`;
+    }
+    updateGeminiProgressUI();
+  }, 600);
+
   try {
-    const { month, season } = getCurrentSeasonInfo();
     const storesList = (state.stores || []).map((s) => `${s.id}:${s.name}`).join(', ');
     const excludeList = (state.geminiRecentTitles || []).slice(-5);
     const excludePrompt = excludeList.length > 0
@@ -2438,7 +2491,7 @@ async function fetchGeminiSeasonalDish() {
 
     for (const modelName of initialModels) {
       tried.add(modelName);
-      res = await callGeminiGenerateContent(apiKey, modelName, prompt);
+      res = await callGeminiGenerateContent(apiKey, modelName, prompt, abortController.signal);
       if (res.ok) {
         usedModel = modelName;
         break;
@@ -2448,11 +2501,13 @@ async function fetchGeminiSeasonalDish() {
 
     // If hardcoded candidates returned 404, query available models for this API key and retry
     if (res && res.status === 404) {
-      const discovered = await resolveAvailableGeminiModels(apiKey).catch(() => []);
+      state.geminiProgressText = '利用可能なGeminiモデルを自動選択中...';
+      updateGeminiProgressUI();
+      const discovered = await resolveAvailableGeminiModels(apiKey, abortController.signal).catch(() => []);
       for (const modelName of discovered) {
         if (tried.has(modelName)) continue;
         tried.add(modelName);
-        res = await callGeminiGenerateContent(apiKey, modelName, prompt);
+        res = await callGeminiGenerateContent(apiKey, modelName, prompt, abortController.signal);
         if (res.ok) {
           usedModel = modelName;
           break;
@@ -2469,7 +2524,12 @@ async function fetchGeminiSeasonalDish() {
 
     if (usedModel) {
       state.geminiResolvedModel = usedModel;
+      localStorage.setItem('gemini_resolved_model', usedModel);
     }
+
+    state.geminiProgressPercent = 96;
+    state.geminiProgressText = '提案を表示しています...';
+    updateGeminiProgressUI();
 
     const data = await res.json();
     const text = data && data.candidates && data.candidates[0] &&
@@ -2506,10 +2566,25 @@ async function fetchGeminiSeasonalDish() {
       state.geminiRecentTitles = state.geminiRecentTitles.slice(-10);
     }
   } catch (err) {
-    console.warn('Gemini seasonal dish fetch error:', err);
-    state.geminiError = err && err.message ? err.message : '季節メニューの取得に失敗しました。';
+    if (err && err.name === 'AbortError') {
+      const reason = abortController.signal.reason;
+      if (reason instanceof Error && reason.message === 'timeout') {
+        state.geminiError = '応答がタイムアウトしました（30秒）。もう一度お試しください。';
+      } else {
+        state.geminiError = '';
+      }
+    } else {
+      console.warn('Gemini seasonal dish fetch error:', err);
+      state.geminiError = err && err.message ? err.message : '季節メニューの取得に失敗しました。';
+    }
   } finally {
+    clearInterval(progressTimerId);
+    clearTimeout(timeoutId);
+    if (state.geminiAbortController === abortController) {
+      state.geminiAbortController = null;
+    }
     state.geminiLoading = false;
+    state.geminiProgressPercent = 0;
     renderGeminiSuggestionContainers();
   }
 }
@@ -2551,12 +2626,31 @@ function renderGeminiSeasonalSuggestionSlot(containerId) {
   }
 
   if (state.geminiLoading) {
+    const pct = state.geminiProgressPercent || 12;
+    const label = state.geminiProgressText || `Gemini が${season}の簡単メニューを考案中...`;
     container.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:700;color:#6d28d9;padding:4px 0;">
-        <i data-lucide="loader-2" class="spin" style="width:15px;height:15px;"></i>
-        <span>Gemini が${escapeHtml(season)}の簡単メニューを考案中...</span>
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;font-size:0.8rem;font-weight:700;color:#6d28d9;min-width:0;flex:1;">
+            <i data-lucide="loader-2" class="spin" style="width:15px;height:15px;flex-shrink:0;"></i>
+            <span class="gemini-progress-label" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(label)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <span class="gemini-progress-elapsed" style="font-size:0.72rem;color:var(--text-muted);font-weight:600;">${state.geminiElapsedSec || 0}秒経過</span>
+            <span class="gemini-progress-percent" style="font-size:0.74rem;font-weight:800;color:#6d28d9;">${pct}%</span>
+            <button type="button" class="btn btn-secondary btn-sm gemini-cancel-btn" style="font-size:0.7rem;padding:2px 8px;">中止</button>
+          </div>
+        </div>
+        <div class="gemini-progress-track">
+          <div class="gemini-progress-bar" style="width:${pct}%;"></div>
+        </div>
       </div>
     `;
+    container.querySelector('.gemini-cancel-btn')?.addEventListener('click', () => {
+      if (state.geminiAbortController) {
+        state.geminiAbortController.abort();
+      }
+    });
     return;
   }
 
@@ -3841,7 +3935,9 @@ function setupEventListeners() {
       }
       state.geminiApiKey = keyVal;
       state.geminiError = '';
+      state.geminiResolvedModel = '';
       localStorage.setItem('gemini_api_key', keyVal);
+      localStorage.removeItem('gemini_resolved_model');
       renderApp();
       showToast('Gemini API キーを保存しました ✨');
     });
@@ -3853,7 +3949,9 @@ function setupEventListeners() {
       state.geminiApiKey = '';
       state.geminiSeasonalDish = null;
       state.geminiError = '';
+      state.geminiResolvedModel = '';
       localStorage.removeItem('gemini_api_key');
+      localStorage.removeItem('gemini_resolved_model');
       const keyInput = document.getElementById('gemini-api-key-input');
       if (keyInput) keyInput.value = '';
       renderApp();
