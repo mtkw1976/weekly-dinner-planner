@@ -471,6 +471,7 @@ class AppState {
     this.geminiLoading = false;
     this.geminiError = '';
     this.geminiRecentTitles = [];
+    this.geminiResolvedModel = '';
     this.rankingSearchQuery = '';
     this.suggestionMinDays = 14;
     this.suggestionsCollapsed = localStorage.getItem('suggestions_collapsed') === 'true';
@@ -1130,7 +1131,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.3.0',
+      version: '3.3.1',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -2338,6 +2339,58 @@ function parseGeminiJsonPayload(rawText) {
   return JSON.parse(cleaned);
 }
 
+async function resolveAvailableGeminiModels(apiKey) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  const models = Array.isArray(data && data.models) ? data.models : [];
+  const excludedTerms = ['tts', 'image', 'audio', 'robotics', 'computer-use', 'embedding', 'aqa', 'vision'];
+
+  const candidates = models
+    .filter((m) => {
+      if (!m || typeof m.name !== 'string') return false;
+      const shortName = m.name.replace(/^models\//, '');
+      const methods = Array.isArray(m.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+      if (!methods.includes('generateContent')) return false;
+      if (!shortName.startsWith('gemini-')) return false;
+      if (excludedTerms.some((term) => shortName.includes(term))) return false;
+      return shortName.includes('flash') || shortName.includes('pro');
+    })
+    .map((m) => m.name.replace(/^models\//, ''));
+
+  // Prefer non-lite Flash models, newest first
+  candidates.sort((a, b) => {
+    const score = (name) => {
+      let s = 0;
+      if (name.includes('flash')) s += 100;
+      if (!name.includes('lite')) s += 20;
+      if (name.includes('latest')) s += 15;
+      if (!name.includes('exp') && !name.includes('preview')) s += 10;
+      return s;
+    };
+    const diff = score(b) - score(a);
+    if (diff !== 0) return diff;
+    return b.localeCompare(a);
+  });
+
+  return candidates;
+}
+
+async function callGeminiGenerateContent(apiKey, modelName, prompt) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.9
+      }
+    })
+  });
+}
+
 async function fetchGeminiSeasonalDish() {
   const apiKey = (state.geminiApiKey || '').trim();
   if (!apiKey) {
@@ -2372,22 +2425,50 @@ async function fetchGeminiSeasonalDish() {
       '}'
     ].filter(Boolean).join('\n');
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.9
-        }
-      })
-    });
+    const initialModels = [
+      state.geminiResolvedModel,
+      'gemini-flash-latest',
+      'gemini-3.5-flash',
+      'gemini-2.5-flash'
+    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      throw new Error(`Gemini APIエラー (${res.status})${errBody ? ': ' + errBody.slice(0, 120) : ''}`);
+    let res = null;
+    let usedModel = '';
+    const tried = new Set();
+
+    for (const modelName of initialModels) {
+      tried.add(modelName);
+      res = await callGeminiGenerateContent(apiKey, modelName, prompt);
+      if (res.ok) {
+        usedModel = modelName;
+        break;
+      }
+      if (res.status !== 404) break;
+    }
+
+    // If hardcoded candidates returned 404, query available models for this API key and retry
+    if (res && res.status === 404) {
+      const discovered = await resolveAvailableGeminiModels(apiKey).catch(() => []);
+      for (const modelName of discovered) {
+        if (tried.has(modelName)) continue;
+        tried.add(modelName);
+        res = await callGeminiGenerateContent(apiKey, modelName, prompt);
+        if (res.ok) {
+          usedModel = modelName;
+          break;
+        }
+        if (res.status !== 404) break;
+      }
+    }
+
+    if (!res || !res.ok) {
+      const status = res ? res.status : 'unknown';
+      const errBody = res ? await res.text().catch(() => '') : '';
+      throw new Error(`Gemini APIエラー (${status})${errBody ? ': ' + errBody.slice(0, 120) : ''}`);
+    }
+
+    if (usedModel) {
+      state.geminiResolvedModel = usedModel;
     }
 
     const data = await res.json();

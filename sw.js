@@ -1,9 +1,9 @@
-const CACHE_NAME = 'weekly-dinner-v3.3.0';
+const CACHE_NAME = 'weekly-dinner-v3.3.1';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=3.3.0',
-  './app.js?v=3.3.0',
+  './styles.css?v=3.3.1',
+  './app.js?v=3.3.1',
   './cloudDb.js',
   './manifest.json'
 ];
