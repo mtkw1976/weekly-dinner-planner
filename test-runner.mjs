@@ -63,7 +63,7 @@ server.listen(8080, async () => {
     // SECTION 1: SYSTEM INITIALIZATION & VERSION VERIFICATION
     console.log('--- 1. SYSTEM INITIALIZATION & VERSION ---');
     const versionText = await page.locator('.version-badge').innerText();
-    assertTest('App Version Badge', versionText === 'v3.1.0', `Version = ${versionText}`);
+    assertTest('App Version Badge', versionText === 'v3.2.0', `Version = ${versionText}`);
     assertTest('Uncaught JS Page Errors', pageErrors.length === 0, `Error count = ${pageErrors.length}`);
 
     const plannerCardsCount = await page.locator('.dinner-card').count();
@@ -621,9 +621,51 @@ server.listen(8080, async () => {
     const friAddedNikujaga = await page.locator('.dinner-card[data-day="fri"] .menu-title').allInnerTexts();
     assertTest('Add Overdue Suggested Dish to Current Week Friday', friAddedNikujaga.join(' / ').includes('特製肉じゃが'), `Fri = ${friAddedNikujaga.join(' / ')}`);
 
-    // Switch history subtab back to archive so Section 10 starts cleanly
+    // Check History -> Dish DB (catalog) subtab: Create, Search, Edit, Delete
     await page.click('[data-tab="history"]');
+    await page.waitForTimeout(200);
+    await page.click('.history-subtab[data-history-tab="catalog"]');
+    await page.waitForTimeout(200);
+
+    await page.click('#add-catalog-dish-btn');
+    await page.waitForTimeout(200);
+    await page.fill('#catalog-dish-title-input', 'テスト麻婆豆腐');
+    await page.fill('#catalog-dish-memo-input', '花椒多め');
+    await page.click('#add-catalog-ing-btn');
+    await page.waitForTimeout(100);
+    await page.fill('#catalog-dish-ings-container .catalog-ing-name-input >> nth=0', '木綿豆腐 1丁');
+    await page.click('#save-catalog-dish-btn');
+    await page.waitForTimeout(250);
+
+    const hasAddedCatalogDish = await page.locator('#history-catalog-container .catalog-dish-card:has-text("テスト麻婆豆腐")').isVisible();
+    assertTest('Dish DB Create New Dish', hasAddedCatalogDish);
+
+    await page.fill('#catalog-search-input', '麻婆');
     await page.waitForTimeout(150);
+    const searchCount = await page.locator('#history-catalog-container .catalog-dish-card').count();
+    assertTest('Dish DB Search Filter', searchCount === 1, `Matched = ${searchCount}`);
+    await page.fill('#catalog-search-input', '');
+    await page.waitForTimeout(150);
+
+    await page.locator('#history-catalog-container .catalog-dish-card:has-text("テスト麻婆豆腐") .edit-catalog-dish-btn').click();
+    await page.waitForTimeout(200);
+    await page.fill('#catalog-dish-title-input', '本格麻婆豆腐');
+    await page.click('#save-catalog-dish-btn');
+    await page.waitForTimeout(250);
+
+    const hasRenamedDish = await page.locator('#history-catalog-container .catalog-dish-card:has-text("本格麻婆豆腐")').isVisible();
+    const oldDishGone = (await page.locator('#history-catalog-container .catalog-dish-card:has-text("テスト麻婆豆腐")').count()) === 0;
+    assertTest('Dish DB Rename & Edit Dish', hasRenamedDish && oldDishGone);
+
+    await page.locator('#history-catalog-container .catalog-dish-card:has-text("本格麻婆豆腐") .delete-catalog-dish-btn').click();
+    await page.waitForTimeout(250);
+    const deletedDishGone = (await page.locator('#history-catalog-container .catalog-dish-card:has-text("本格麻婆豆腐")').count()) === 0;
+    const deletedExcludedFromAnalytics = await page.evaluate(() => {
+      return !window.computeDishAnalytics().some((d) => d.title === '本格麻婆豆腐');
+    });
+    assertTest('Dish DB Delete Dish & Exclude From Analytics', deletedDishGone && deletedExcludedFromAnalytics);
+
+    // Switch history subtab back to archive so Section 10 starts cleanly
     await page.click('.history-subtab[data-history-tab="archive"]');
     await page.waitForTimeout(150);
     await page.click('[data-tab="planner"]');
@@ -635,7 +677,7 @@ server.listen(8080, async () => {
     let totalClickedCount = 0;
 
     async function closeAnyModal() {
-      const modal = page.locator('#edit-day-modal.active, #copy-day-modal.active, #copy-history-day-modal.active, #restore-selector-modal.active');
+      const modal = page.locator('#edit-day-modal.active, #copy-day-modal.active, #copy-history-day-modal.active, #restore-selector-modal.active, #catalog-dish-modal.active');
       if (await modal.isVisible()) {
         const closeBtn = modal.locator('.icon-btn, button:has-text("キャンセル")').first();
         if (await closeBtn.isVisible()) {

@@ -459,8 +459,13 @@ class AppState {
     } catch (e) {}
 
     this.activeTab = 'planner'; // planner, shopping, history, settings
-    this.activeHistorySubtab = 'archive'; // archive, ranking, suggestions
+    this.activeHistorySubtab = 'archive'; // archive, ranking, suggestions, catalog
     this.rankingSortBy = 'count'; // count, recent, rating
+    this.catalogSortBy = 'recent'; // recent, count, rating, title
+    this.catalogSearchQuery = '';
+    this.editingCatalogKey = null;
+    this.editingCatalogRating = 5;
+    this.editingCatalogIngredients = [];
     this.rankingSearchQuery = '';
     this.suggestionMinDays = 14;
     this.suggestionsCollapsed = localStorage.getItem('suggestions_collapsed') === 'true';
@@ -527,6 +532,11 @@ class AppState {
     if (!key) return null;
 
     const existing = this.dishCatalog[key];
+    // Do not resurrect manually deleted dishes during automatic seeding
+    if (existing && existing.deleted && !incrementCount) {
+      return null;
+    }
+
     const cleanIngredients = Array.isArray(dish.ingredients)
       ? dish.ingredients
           .filter((i) => i && typeof i.name === 'string' && i.name.trim() !== '')
@@ -535,22 +545,131 @@ class AppState {
 
     const existingDate = existing && existing.lastUsedAt ? existing.lastUsedAt : '';
     const isNewerOrSame = !existingDate || !dateStr || dateStr >= existingDate;
+    const preserveManualEdits = Boolean(existing && existing.editedManually && !incrementCount);
 
     const updated = {
       key,
-      title: isNewerOrSame ? title : existing.title,
-      normalizedTitle: normalizeLookupName(title),
-      lastMemo: isNewerOrSame && dish.memo ? String(dish.memo).trim() : (existing ? existing.lastMemo || '' : ''),
-      lastRating: isNewerOrSame && typeof dish.rating === 'number' ? dish.rating : (existing ? existing.lastRating || 5 : 5),
-      lastIngredients: (isNewerOrSame && cleanIngredients.length > 0)
-        ? cleanIngredients
-        : (existing && Array.isArray(existing.lastIngredients) ? existing.lastIngredients : cleanIngredients),
+      title: preserveManualEdits ? existing.title : (isNewerOrSame ? title : existing.title),
+      normalizedTitle: normalizeLookupName(preserveManualEdits ? existing.title : title),
+      lastMemo: preserveManualEdits
+        ? (existing.lastMemo || '')
+        : (isNewerOrSame && dish.memo ? String(dish.memo).trim() : (existing ? existing.lastMemo || '' : '')),
+      lastRating: preserveManualEdits
+        ? (typeof existing.lastRating === 'number' ? existing.lastRating : 5)
+        : (isNewerOrSame && typeof dish.rating === 'number' ? dish.rating : (existing ? existing.lastRating || 5 : 5)),
+      lastIngredients: preserveManualEdits
+        ? (Array.isArray(existing.lastIngredients) ? existing.lastIngredients : cleanIngredients)
+        : ((isNewerOrSame && cleanIngredients.length > 0)
+            ? cleanIngredients
+            : (existing && Array.isArray(existing.lastIngredients) ? existing.lastIngredients : cleanIngredients)),
       count: existing ? (incrementCount ? (existing.count || 1) + 1 : Math.max(1, existing.count || 1)) : 1,
-      lastUsedAt: isNewerOrSame ? (dateStr || formatDateToISO(new Date())) : existingDate
+      lastUsedAt: isNewerOrSame ? (dateStr || formatDateToISO(new Date())) : existingDate,
+      deleted: false,
+      editedManually: existing ? Boolean(existing.editedManually) : false,
+      updatedAt: existing && existing.updatedAt ? existing.updatedAt : new Date().toISOString()
     };
 
     this.dishCatalog[key] = updated;
     return updated;
+  }
+
+  /**
+   * Create or update a dish entry directly from the Dish DB management UI.
+   */
+  upsertCatalogDishManual({ originalKey = null, title, rating = 5, memo = '', ingredients = [] }) {
+    const cleanTitle = typeof title === 'string' ? title.trim() : '';
+    if (!cleanTitle) return null;
+    const newKey = makeCatalogKey(cleanTitle);
+    if (!newKey) return null;
+
+    const nowIso = new Date().toISOString();
+    const todayStr = formatDateToISO(new Date());
+    const cleanIngredients = Array.isArray(ingredients)
+      ? ingredients
+          .filter((i) => i && typeof i.name === 'string' && i.name.trim() !== '')
+          .map((i) => ({ name: i.name.trim(), storeId: i.storeId || 'other' }))
+      : [];
+
+    const changedEntries = {};
+    const oldEntry = originalKey ? this.dishCatalog[originalKey] : null;
+    if (originalKey && originalKey !== newKey && oldEntry) {
+      const deletedOld = {
+        ...oldEntry,
+        deleted: true,
+        deletedAt: nowIso,
+        updatedAt: nowIso
+      };
+      this.dishCatalog[originalKey] = deletedOld;
+      changedEntries[originalKey] = deletedOld;
+    }
+
+    const existingTarget = this.dishCatalog[newKey];
+    const baseEntry = existingTarget && !existingTarget.deleted ? existingTarget : oldEntry;
+    const updated = {
+      key: newKey,
+      title: cleanTitle,
+      normalizedTitle: normalizeLookupName(cleanTitle),
+      lastMemo: typeof memo === 'string' ? memo.trim() : '',
+      lastRating: typeof rating === 'number' ? Math.min(5, Math.max(1, rating)) : 5,
+      lastIngredients: cleanIngredients,
+      count: baseEntry ? Math.max(1, baseEntry.count || 1) : 1,
+      lastUsedAt: (baseEntry && baseEntry.lastUsedAt) ? baseEntry.lastUsedAt : todayStr,
+      deleted: false,
+      editedManually: true,
+      updatedAt: nowIso
+    };
+
+    this.dishCatalog[newKey] = updated;
+    changedEntries[newKey] = updated;
+
+    // Also register ingredients in itemCatalog for autocomplete
+    const changedItems = {};
+    cleanIngredients.forEach((ing) => {
+      const catItem = this._upsertItemCatalogLocal(ing.name, ing.storeId, 'ingredient', todayStr, false);
+      if (catItem) changedItems[catItem.key] = catItem;
+    });
+
+    this.saveLocal(true);
+
+    if (typeof cloudDb !== 'undefined' && cloudDb.isSignedIn()) {
+      cloudDb.mergeDishCatalogEntries(changedEntries).catch((err) => {
+        console.warn('Dish catalog manual upsert sync error:', err);
+      });
+      if (Object.keys(changedItems).length > 0) {
+        cloudDb.mergeItemCatalogEntries(changedItems).catch((err) => {
+          console.warn('Item catalog sync error:', err);
+        });
+      }
+    }
+
+    return updated;
+  }
+
+  /**
+   * Soft-delete a dish entry from the Dish DB so it does not resurrect from history
+   * and syncs cleanly across devices.
+   */
+  deleteCatalogDish(dishKey) {
+    if (!dishKey) return false;
+    const existing = this.dishCatalog[dishKey];
+    if (!existing) return false;
+
+    const nowIso = new Date().toISOString();
+    const tombstoned = {
+      ...existing,
+      deleted: true,
+      deletedAt: nowIso,
+      updatedAt: nowIso
+    };
+    this.dishCatalog[dishKey] = tombstoned;
+    this.saveLocal(true);
+
+    if (typeof cloudDb !== 'undefined' && cloudDb.isSignedIn()) {
+      cloudDb.mergeDishCatalogEntries({ [dishKey]: tombstoned }).catch((err) => {
+        console.warn('Dish catalog delete sync error:', err);
+      });
+    }
+    return true;
   }
 
   _upsertItemCatalogLocal(rawName, storeId, kind = 'ingredient', dateStr = '', incrementCount = true) {
@@ -962,19 +1081,27 @@ class AppState {
 
   applyRemoteDishCatalog(entries) {
     if (!entries || typeof entries !== 'object') return false;
+    let changed = false;
     Object.keys(entries).forEach((k) => {
       const entry = entries[k];
-      if (!entry || typeof entry !== 'object' || !entry.title) return;
+      if (!entry || typeof entry !== 'object' || (!entry.title && !entry.deleted)) return;
       const existing = this.dishCatalog[k];
-      if (!existing || !existing.lastUsedAt || (entry.lastUsedAt && entry.lastUsedAt >= existing.lastUsedAt)) {
+      const incomingTs = entry.updatedAt || entry.deletedAt || entry.lastUsedAt || '';
+      const existingTs = existing ? (existing.updatedAt || existing.deletedAt || existing.lastUsedAt || '') : '';
+      if (!existing || !existingTs || (incomingTs && incomingTs >= existingTs)) {
         this.dishCatalog[k] = {
           ...existing,
           ...entry,
+          deleted: Boolean(entry.deleted),
           count: Math.max(existing ? (existing.count || 1) : 1, entry.count || 1)
         };
+        changed = true;
       }
     });
-    this.saveLocal(true);
+    if (changed) {
+      this.saveLocal(true);
+      renderApp();
+    }
     return true;
   }
 
@@ -998,7 +1125,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.1.0',
+      version: '3.2.0',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -1965,6 +2092,8 @@ function computeDishAnalytics() {
     if (!dish || typeof dish.title !== 'string') return;
     const title = dish.title.trim();
     if (!title) return;
+    const key = makeCatalogKey(title);
+    if (key && state.dishCatalog && state.dishCatalog[key] && state.dishCatalog[key].deleted) return;
     const norm = normalizeLookupName(title);
     if (!norm) return;
 
@@ -2032,7 +2161,7 @@ function computeDishAnalytics() {
 
   // 3. Include catalog-only dishes (e.g. cleared from a week) so they stay discoverable
   Object.values(state.dishCatalog || {}).forEach((cat) => {
-    if (!cat || !cat.title) return;
+    if (!cat || !cat.title || cat.deleted) return;
     const norm = normalizeLookupName(cat.title);
     if (!norm || byNorm.has(norm)) return;
     byNorm.set(norm, {
@@ -2049,20 +2178,27 @@ function computeDishAnalytics() {
   });
 
   const results = Array.from(byNorm.values()).map((rec) => {
-    const avgRating = rec.count > 0 ? Math.round((rec.ratingSum / rec.count) * 10) / 10 : 5;
-    const daysSinceLast = diffDaysFromToday(rec.lastDate);
+    const catOverride = state.dishCatalog && state.dishCatalog[rec.key];
+    const useManual = Boolean(catOverride && !catOverride.deleted && catOverride.editedManually);
+    const effectiveRating = useManual && typeof catOverride.lastRating === 'number'
+      ? catOverride.lastRating
+      : (rec.count > 0 ? Math.round((rec.ratingSum / rec.count) * 10) / 10 : 5);
+    const effectiveLastDate = (catOverride && !catOverride.deleted && catOverride.lastUsedAt && catOverride.lastUsedAt > rec.lastDate)
+      ? catOverride.lastUsedAt
+      : rec.lastDate;
+    const daysSinceLast = diffDaysFromToday(effectiveLastDate);
     return {
       key: rec.key,
-      title: rec.title,
+      title: useManual ? catOverride.title : rec.title,
       normalizedTitle: rec.normalizedTitle,
       count: rec.count,
-      avgRating,
-      lastDate: rec.lastDate,
+      avgRating: effectiveRating,
+      lastDate: effectiveLastDate,
       daysSinceLast,
       inCurrentWeek: currentWeekDishesSet.has(rec.normalizedTitle),
-      lastMemo: rec.lastMemo,
-      lastRating: rec.lastRating,
-      lastIngredients: rec.lastIngredients
+      lastMemo: useManual ? (catOverride.lastMemo || '') : rec.lastMemo,
+      lastRating: useManual && typeof catOverride.lastRating === 'number' ? catOverride.lastRating : rec.lastRating,
+      lastIngredients: useManual && Array.isArray(catOverride.lastIngredients) ? catOverride.lastIngredients : rec.lastIngredients
     };
   });
 
@@ -2195,7 +2331,272 @@ function renderHistoryPage() {
   renderHistoryArchiveList();
   renderHistoryRankingList();
   renderHistorySuggestionsList();
+  renderHistoryCatalogList();
   if (window.lucide) window.lucide.createIcons();
+}
+
+function renderHistoryCatalogList() {
+  const container = document.getElementById('history-catalog-container');
+  const countLabel = document.getElementById('catalog-count-label');
+  if (!container) return;
+
+  const allEntries = Object.values(state.dishCatalog || {})
+    .filter((cat) => cat && cat.title && !cat.deleted);
+
+  const query = (state.catalogSearchQuery || '').trim();
+  const qHira = toHiragana(query);
+  const filtered = qHira
+    ? allEntries.filter((cat) => {
+        if (toHiragana(cat.title).includes(qHira)) return true;
+        if (cat.lastMemo && toHiragana(cat.lastMemo).includes(qHira)) return true;
+        return Array.isArray(cat.lastIngredients) &&
+          cat.lastIngredients.some((ing) => ing && ing.name && toHiragana(ing.name).includes(qHira));
+      })
+    : allEntries;
+
+  const sortBy = state.catalogSortBy || 'recent';
+  const sorted = [...filtered].sort((a, b) => {
+    if (sortBy === 'count') {
+      if ((b.count || 1) !== (a.count || 1)) return (b.count || 1) - (a.count || 1);
+      return String(b.lastUsedAt || '').localeCompare(String(a.lastUsedAt || ''));
+    }
+    if (sortBy === 'rating') {
+      const rA = typeof a.lastRating === 'number' ? a.lastRating : 5;
+      const rB = typeof b.lastRating === 'number' ? b.lastRating : 5;
+      if (rB !== rA) return rB - rA;
+      return (b.count || 1) - (a.count || 1);
+    }
+    if (sortBy === 'title') {
+      return toHiragana(a.title).localeCompare(toHiragana(b.title), 'ja');
+    }
+    // Default: recent
+    const dateCmp = String(b.lastUsedAt || '').localeCompare(String(a.lastUsedAt || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return (b.count || 1) - (a.count || 1);
+  });
+
+  if (countLabel) {
+    countLabel.innerText = qHira
+      ? `検索結果: ${sorted.length}品 (全${allEntries.length}品)`
+      : `登録料理: ${allEntries.length}品`;
+  }
+
+  if (sorted.length === 0) {
+    container.innerHTML = `
+      <div class="history-card" style="text-align:center;padding:28px 16px;color:var(--text-muted);">
+        <i data-lucide="book-open" style="width:28px;height:28px;opacity:0.45;margin-bottom:8px;"></i>
+        <div style="font-weight:700;font-size:0.9rem;">
+          ${qHira ? '該当する料理がデータベースに見つかりません' : '料理データベースがまだ空です'}
+        </div>
+        <div style="font-size:0.8rem;margin-top:4px;">
+          「＋ 新しい料理を登録」または献立の入力で自動登録されます。
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const storeMap = new Map((state.stores || []).map((s) => [s.id, s.name]));
+
+  container.innerHTML = sorted.map((cat) => {
+    const ings = Array.isArray(cat.lastIngredients) ? cat.lastIngredients : [];
+    const ratingVal = typeof cat.lastRating === 'number' ? cat.lastRating : 5;
+    const lastDateStr = cat.lastUsedAt || '-';
+    return `
+      <div class="catalog-dish-card" data-catalog-key="${escapeHtml(cat.key)}">
+        <div class="catalog-dish-header">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:800;font-size:0.96rem;color:#372e2d;word-break:break-word;">
+              ${escapeHtml(cat.title)}
+            </div>
+            <div style="font-size:0.75rem;color:var(--text-muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;">
+              <span style="color:#f59e0b;font-weight:700;">★${ratingVal}</span>
+              <span>採用 ${cat.count || 1}回</span>
+              <span>最終: ${escapeHtml(lastDateStr)}</span>
+            </div>
+          </div>
+          <div class="catalog-dish-actions">
+            <button type="button" class="btn btn-secondary btn-sm edit-catalog-dish-btn" data-dish-key="${escapeHtml(cat.key)}" style="font-size:0.75rem;padding:5px 9px;">
+              <i data-lucide="edit-3" style="width:12px;height:12px;"></i> 編集
+            </button>
+            <button type="button" class="btn btn-indigo btn-sm add-catalog-to-week-btn" data-dish-key="${escapeHtml(cat.key)}" style="font-size:0.75rem;padding:5px 9px;">
+              <i data-lucide="plus" style="width:12px;height:12px;"></i> 今週へ
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm delete-catalog-dish-btn" data-dish-key="${escapeHtml(cat.key)}" title="削除" aria-label="料理を削除" style="color:#f43f5e;border-color:rgba(244,63,94,0.3);padding:5px 8px;">
+              <i data-lucide="trash-2" style="width:13px;height:13px;"></i>
+            </button>
+          </div>
+        </div>
+        ${cat.lastMemo ? `
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;background:#fff8f9;padding:5px 8px;border-radius:6px;">
+            📝 ${escapeHtml(cat.lastMemo)}
+          </div>
+        ` : ''}
+        ${ings.length > 0 ? `
+          <div class="catalog-ing-list">
+            ${ings.map((ing) => `
+              <span class="catalog-ing-chip">
+                ${escapeHtml(ing.name)}
+                <span style="color:var(--text-muted);font-weight:500;">(${escapeHtml(storeMap.get(ing.storeId) || 'その他')})</span>
+              </span>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+
+  container.querySelectorAll('.edit-catalog-dish-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openCatalogDishModal(btn.getAttribute('data-dish-key'));
+    });
+  });
+
+  container.querySelectorAll('.add-catalog-to-week-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-dish-key');
+      const cat = state.dishCatalog[key];
+      if (!cat || cat.deleted) return;
+      openAddCatalogDishModal({
+        key: cat.key,
+        title: cat.title,
+        lastMemo: cat.lastMemo || '',
+        lastRating: typeof cat.lastRating === 'number' ? cat.lastRating : 5,
+        lastIngredients: Array.isArray(cat.lastIngredients) ? cat.lastIngredients : []
+      });
+    });
+  });
+
+  container.querySelectorAll('.delete-catalog-dish-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-dish-key');
+      const cat = state.dishCatalog[key];
+      if (!cat) return;
+      if (!confirm(`料理データベースから「${cat.title}」を削除しますか？\n（過去の週アーカイブ記録自体は残ります）`)) return;
+      if (state.deleteCatalogDish(key)) {
+        renderApp();
+        showToast(`「${cat.title}」を料理DBから削除しました`);
+      }
+    });
+  });
+}
+
+function updateCatalogModalStarUI(rating) {
+  state.editingCatalogRating = rating;
+  const starWrap = document.getElementById('catalog-dish-star-rating');
+  if (!starWrap) return;
+  starWrap.querySelectorAll('.star').forEach((el) => {
+    const val = parseInt(el.getAttribute('data-rating'), 10);
+    el.classList.toggle('filled', val <= rating);
+  });
+}
+
+function renderCatalogModalIngredients() {
+  const container = document.getElementById('catalog-dish-ings-container');
+  if (!container) return;
+
+  const sortedStores = getSortedStoresByUsage();
+  const defaultStoreId = sortedStores[0] ? sortedStores[0].id : 'other';
+
+  if (state.editingCatalogIngredients.length === 0) {
+    container.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted);padding:6px 0;">登録されている食材はありません。「＋」で追加できます。</div>`;
+    return;
+  }
+
+  container.innerHTML = state.editingCatalogIngredients.map((ing, idx) => `
+    <div class="form-group" style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+      <input type="text" class="form-input catalog-ing-name-input" value="${escapeHtml(ing.name || '')}" placeholder="食材名 (例: 豚コマ 200g)" data-ing-idx="${idx}" style="padding:6px 10px;font-size:0.85rem;">
+      <select class="form-select catalog-ing-store-select" data-ing-idx="${idx}" style="width:120px;padding:6px 10px;font-size:0.85rem;">
+        ${sortedStores.map((s) => `
+          <option value="${s.id}" ${(ing.storeId || defaultStoreId) === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>
+        `).join('')}
+      </select>
+      <button type="button" class="btn btn-secondary btn-sm remove-catalog-ing-btn" data-ing-idx="${idx}" title="食材を削除" aria-label="食材を削除" style="color:#f43f5e;padding:6px 8px;flex-shrink:0;">
+        <i data-lucide="trash-2" style="width:14px;height:14px;"></i>
+      </button>
+    </div>
+  `).join('');
+
+  if (window.lucide) window.lucide.createIcons();
+
+  container.querySelectorAll('.catalog-ing-name-input').forEach((input) => {
+    const idx = parseInt(input.getAttribute('data-ing-idx'), 10);
+    input.addEventListener('input', (e) => {
+      if (state.editingCatalogIngredients[idx]) {
+        state.editingCatalogIngredients[idx].name = e.target.value;
+      }
+    });
+    attachAutocomplete(input, {
+      getCandidates: (query) => getItemAutocompleteCandidates(query, 'ingredient'),
+      onSelect: (candidate) => {
+        if (!state.editingCatalogIngredients[idx]) return;
+        state.editingCatalogIngredients[idx].name = candidate.name;
+        input.value = candidate.name;
+        if (candidate.lastStoreId && state.stores.some((s) => s.id === candidate.lastStoreId)) {
+          state.editingCatalogIngredients[idx].storeId = candidate.lastStoreId;
+          const rowSelect = container.querySelector(`.catalog-ing-store-select[data-ing-idx="${idx}"]`);
+          if (rowSelect) rowSelect.value = candidate.lastStoreId;
+        }
+      }
+    });
+  });
+
+  container.querySelectorAll('.catalog-ing-store-select').forEach((select) => {
+    const idx = parseInt(select.getAttribute('data-ing-idx'), 10);
+    select.addEventListener('change', (e) => {
+      if (state.editingCatalogIngredients[idx]) {
+        state.editingCatalogIngredients[idx].storeId = e.target.value;
+      }
+    });
+  });
+
+  container.querySelectorAll('.remove-catalog-ing-btn').forEach((btn) => {
+    const idx = parseInt(btn.getAttribute('data-ing-idx'), 10);
+    btn.addEventListener('click', () => {
+      state.editingCatalogIngredients.splice(idx, 1);
+      renderCatalogModalIngredients();
+    });
+  });
+}
+
+function openCatalogDishModal(dishKey = null) {
+  const modal = document.getElementById('catalog-dish-modal');
+  const titleLabel = document.getElementById('catalog-modal-title');
+  const titleInput = document.getElementById('catalog-dish-title-input');
+  const memoInput = document.getElementById('catalog-dish-memo-input');
+  const deleteBtn = document.getElementById('delete-catalog-dish-btn');
+  if (!modal || !titleInput || !memoInput) return;
+
+  const existing = dishKey ? state.dishCatalog[dishKey] : null;
+  state.editingCatalogKey = existing && !existing.deleted ? existing.key : null;
+
+  if (titleLabel) {
+    titleLabel.innerText = state.editingCatalogKey ? '料理データベースの編集' : '新しい料理をDBに登録';
+  }
+  titleInput.value = existing && !existing.deleted ? (existing.title || '') : '';
+  memoInput.value = existing && !existing.deleted ? (existing.lastMemo || '') : '';
+  updateCatalogModalStarUI(existing && !existing.deleted && typeof existing.lastRating === 'number' ? existing.lastRating : 5);
+
+  const sortedStores = getSortedStoresByUsage();
+  const defaultStoreId = sortedStores[0] ? sortedStores[0].id : 'other';
+  state.editingCatalogIngredients = existing && !existing.deleted && Array.isArray(existing.lastIngredients)
+    ? existing.lastIngredients.map((i) => ({ name: i.name || '', storeId: i.storeId || defaultStoreId }))
+    : [];
+
+  if (deleteBtn) {
+    deleteBtn.style.display = state.editingCatalogKey ? 'flex' : 'none';
+  }
+
+  renderCatalogModalIngredients();
+  modal.classList.add('active');
+  if (window.lucide) window.lucide.createIcons();
+  setTimeout(() => titleInput.focus(), 50);
+}
+
+function closeCatalogDishModal() {
+  const modal = document.getElementById('catalog-dish-modal');
+  if (modal) modal.classList.remove('active');
+  if (typeof hideAutocomplete === 'function') hideAutocomplete();
 }
 
 function renderHistoryRankingList() {
@@ -2670,6 +3071,113 @@ function setupEventListeners() {
       initIcons();
     });
   });
+
+  // Dish DB (catalog) subtab controls & modal
+  const catalogSearchInput = document.getElementById('catalog-search-input');
+  if (catalogSearchInput) {
+    catalogSearchInput.addEventListener('input', (e) => {
+      state.catalogSearchQuery = e.target.value;
+      renderHistoryCatalogList();
+      initIcons();
+    });
+  }
+
+  const catalogSortSelect = document.getElementById('catalog-sort-select');
+  if (catalogSortSelect) {
+    catalogSortSelect.addEventListener('change', (e) => {
+      state.catalogSortBy = e.target.value;
+      renderHistoryCatalogList();
+      initIcons();
+    });
+  }
+
+  const addCatalogDishBtn = document.getElementById('add-catalog-dish-btn');
+  if (addCatalogDishBtn) {
+    addCatalogDishBtn.addEventListener('click', () => {
+      openCatalogDishModal(null);
+    });
+  }
+
+  const closeCatalogModalBtn = document.getElementById('close-catalog-modal-btn');
+  if (closeCatalogModalBtn) {
+    closeCatalogModalBtn.addEventListener('click', closeCatalogDishModal);
+  }
+
+  const catalogDishModal = document.getElementById('catalog-dish-modal');
+  if (catalogDishModal) {
+    catalogDishModal.addEventListener('click', (e) => {
+      if (e.target === catalogDishModal) closeCatalogDishModal();
+    });
+  }
+
+  const catalogStarRating = document.getElementById('catalog-dish-star-rating');
+  if (catalogStarRating) {
+    catalogStarRating.querySelectorAll('.star').forEach((starEl) => {
+      starEl.addEventListener('click', () => {
+        const rating = parseInt(starEl.getAttribute('data-rating'), 10);
+        if (!isNaN(rating)) updateCatalogModalStarUI(rating);
+      });
+    });
+  }
+
+  const addCatalogIngBtn = document.getElementById('add-catalog-ing-btn');
+  if (addCatalogIngBtn) {
+    addCatalogIngBtn.addEventListener('click', () => {
+      const sortedStores = getSortedStoresByUsage();
+      const defaultStoreId = sortedStores[0] ? sortedStores[0].id : 'other';
+      state.editingCatalogIngredients.push({ name: '', storeId: defaultStoreId });
+      renderCatalogModalIngredients();
+    });
+  }
+
+  const clearCatalogIngsBtn = document.getElementById('clear-catalog-ings-btn');
+  if (clearCatalogIngsBtn) {
+    clearCatalogIngsBtn.addEventListener('click', () => {
+      state.editingCatalogIngredients = [];
+      renderCatalogModalIngredients();
+    });
+  }
+
+  const saveCatalogDishBtn = document.getElementById('save-catalog-dish-btn');
+  if (saveCatalogDishBtn) {
+    saveCatalogDishBtn.addEventListener('click', () => {
+      const titleInput = document.getElementById('catalog-dish-title-input');
+      const memoInput = document.getElementById('catalog-dish-memo-input');
+      const title = titleInput ? titleInput.value.trim() : '';
+      if (!title) {
+        alert('料理名を入力してください。');
+        if (titleInput) titleInput.focus();
+        return;
+      }
+      const saved = state.upsertCatalogDishManual({
+        originalKey: state.editingCatalogKey,
+        title,
+        rating: state.editingCatalogRating || 5,
+        memo: memoInput ? memoInput.value.trim() : '',
+        ingredients: state.editingCatalogIngredients
+      });
+      if (saved) {
+        closeCatalogDishModal();
+        renderApp();
+        showToast(`「${saved.title}」を料理データベースに保存しました ✨`);
+      }
+    });
+  }
+
+  const deleteCatalogDishBtn = document.getElementById('delete-catalog-dish-btn');
+  if (deleteCatalogDishBtn) {
+    deleteCatalogDishBtn.addEventListener('click', () => {
+      const key = state.editingCatalogKey;
+      const cat = key ? state.dishCatalog[key] : null;
+      if (!cat) return;
+      if (!confirm(`料理データベースから「${cat.title}」を削除しますか？\n（過去の週アーカイブ記録自体は残ります）`)) return;
+      if (state.deleteCatalogDish(key)) {
+        closeCatalogDishModal();
+        renderApp();
+        showToast(`「${cat.title}」を料理DBから削除しました`);
+      }
+    });
+  }
 
   // Attach autocomplete to extra shopping item input
   const extraItemInput = document.getElementById('extra-item-name-input');
