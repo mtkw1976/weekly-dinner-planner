@@ -1135,7 +1135,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.3.3',
+      version: '3.3.4',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -2380,20 +2380,44 @@ async function resolveAvailableGeminiModels(apiKey, signal) {
   return candidates;
 }
 
-async function callGeminiGenerateContent(apiKey, modelName, prompt, signal) {
+async function callGeminiGenerateContent(apiKey, modelName, prompt, parentSignal, attemptTimeoutMs = 25000) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  return fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    signal,
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.9
-      }
-    })
-  });
+  const attemptController = new AbortController();
+  const onParentAbort = () => attemptController.abort(parentSignal.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      attemptController.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const attemptTimer = setTimeout(() => {
+    attemptController.abort(new Error('attempt_timeout'));
+  }, attemptTimeoutMs);
+
+  try {
+    return await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: attemptController.signal,
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.9
+        }
+      })
+    });
+  } finally {
+    clearTimeout(attemptTimer);
+    if (parentSignal) {
+      parentSignal.removeEventListener('abort', onParentAbort);
+    }
+  }
+}
+
+function isRetryableGeminiStatus(status) {
+  return status === 404 || status === 429 || status === 500 || status === 503 || status === 504;
 }
 
 function updateGeminiProgressUI() {
@@ -2481,6 +2505,7 @@ async function fetchGeminiSeasonalDish() {
     const initialModels = [
       state.geminiResolvedModel,
       'gemini-flash-latest',
+      'gemini-flash-lite-latest',
       'gemini-3.5-flash',
       'gemini-2.5-flash'
     ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
@@ -2490,34 +2515,52 @@ async function fetchGeminiSeasonalDish() {
     const tried = new Set();
 
     for (const modelName of initialModels) {
+      if (abortController.signal.aborted) break;
       tried.add(modelName);
-      res = await callGeminiGenerateContent(apiKey, modelName, prompt, abortController.signal);
-      if (res.ok) {
-        usedModel = modelName;
-        break;
-      }
-      if (res.status !== 404) break;
-    }
-
-    // If hardcoded candidates returned 404, query available models for this API key and retry
-    if (res && res.status === 404) {
-      state.geminiProgressText = '利用可能なGeminiモデルを自動選択中...';
-      updateGeminiProgressUI();
-      const discovered = await resolveAvailableGeminiModels(apiKey, abortController.signal).catch(() => []);
-      for (const modelName of discovered) {
-        if (tried.has(modelName)) continue;
-        tried.add(modelName);
+      try {
         res = await callGeminiGenerateContent(apiKey, modelName, prompt, abortController.signal);
         if (res.ok) {
           usedModel = modelName;
           break;
         }
-        if (res.status !== 404) break;
+        if (!isRetryableGeminiStatus(res.status)) break;
+        state.geminiProgressText = `混雑中のため別モデルへ切替中...`;
+        updateGeminiProgressUI();
+      } catch (attemptErr) {
+        if (abortController.signal.aborted) throw attemptErr;
+        // Single-attempt timeout or transient network error: try next model
+        state.geminiProgressText = `応答待ちのため別モデルへ切替中...`;
+        updateGeminiProgressUI();
+      }
+    }
+
+    // If initial candidates failed with retryable status/timeout, query available models and retry
+    if ((!res || (!res.ok && isRetryableGeminiStatus(res.status))) && !abortController.signal.aborted) {
+      state.geminiProgressText = '利用可能な別モデルを検索中...';
+      updateGeminiProgressUI();
+      const discovered = await resolveAvailableGeminiModels(apiKey, abortController.signal).catch(() => []);
+      for (const modelName of discovered) {
+        if (abortController.signal.aborted) break;
+        if (tried.has(modelName)) continue;
+        tried.add(modelName);
+        try {
+          res = await callGeminiGenerateContent(apiKey, modelName, prompt, abortController.signal);
+          if (res.ok) {
+            usedModel = modelName;
+            break;
+          }
+          if (!isRetryableGeminiStatus(res.status)) break;
+        } catch (attemptErr) {
+          if (abortController.signal.aborted) throw attemptErr;
+        }
       }
     }
 
     if (!res || !res.ok) {
-      const status = res ? res.status : 'unknown';
+      const status = res ? res.status : 'timeout';
+      if (status === 503 || status === 429) {
+        throw new Error(`現在 Gemini サーバーが混雑しています (${status})。少し待ってから「再試行」を押してください。`);
+      }
       const errBody = res ? await res.text().catch(() => '') : '';
       throw new Error(`Gemini APIエラー (${status})${errBody ? ': ' + errBody.slice(0, 120) : ''}`);
     }
