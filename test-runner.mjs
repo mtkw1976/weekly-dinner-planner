@@ -63,7 +63,7 @@ server.listen(8080, async () => {
     // SECTION 1: SYSTEM INITIALIZATION & VERSION VERIFICATION
     console.log('--- 1. SYSTEM INITIALIZATION & VERSION ---');
     const versionText = await page.locator('.version-badge').innerText();
-    assertTest('App Version Badge', versionText === 'v3.2.0', `Version = ${versionText}`);
+    assertTest('App Version Badge', versionText === 'v3.3.0', `Version = ${versionText}`);
     assertTest('Uncaught JS Page Errors', pageErrors.length === 0, `Error count = ${pageErrors.length}`);
 
     const plannerCardsCount = await page.locator('.dinner-card').count();
@@ -670,6 +670,64 @@ server.listen(8080, async () => {
     await page.waitForTimeout(150);
     await page.click('[data-tab="planner"]');
     await page.waitForTimeout(200);
+
+    // Check Gemini API Seasonal Dish Suggestion (Mocked REST API)
+    await context.route(/generativelanguage\.googleapis\.com/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  title: '冬野菜と鮭の簡単クリーム煮',
+                  memo: 'フライパン1つで15分！',
+                  ingredients: [
+                    { name: '生鮭 2切れ', storeId: 'life' },
+                    { name: '白菜 1/4玉', storeId: 'aeon' }
+                  ]
+                })
+              }]
+            }
+          }]
+        })
+      });
+    });
+
+    await page.click('[data-tab="settings"]');
+    await page.waitForTimeout(150);
+    await page.fill('#gemini-api-key-input', 'AIzaSyTestMockKey123');
+    await page.click('#save-gemini-key-btn');
+    await page.waitForTimeout(150);
+    const geminiStatusText = await page.locator('#gemini-key-status').innerText();
+    assertTest('Gemini API Key Save & Status Update', geminiStatusText === '設定済み', `Status = ${geminiStatusText}`);
+
+    await page.click('[data-tab="planner"]');
+    await page.waitForTimeout(150);
+    await page.click('#planner-gemini-suggestion .gemini-fetch-btn');
+    await page.waitForTimeout(250);
+
+    const geminiTitleVisible = await page.locator('#planner-gemini-suggestion .gemini-dish-title:has-text("冬野菜と鮭の簡単クリーム煮")').isVisible();
+    const geminiIngVisible = await page.locator('#planner-gemini-suggestion .gemini-ing-chip:has-text("生鮭 2切れ")').isVisible();
+    assertTest('Gemini Seasonal Dish & Ingredients Rendered', geminiTitleVisible && geminiIngVisible);
+
+    await page.click('#planner-gemini-suggestion .gemini-add-to-week-btn');
+    await page.waitForTimeout(200);
+    await page.selectOption('#target-copy-hist-day-select', 'sat');
+    await page.click('#confirm-copy-hist-btn');
+    await page.waitForTimeout(250);
+
+    const satAddedGemini = await page.locator('.dinner-card[data-day="sat"] .menu-title').allInnerTexts();
+    assertTest('Add Gemini Seasonal Dish to Current Week Saturday', satAddedGemini.join(' / ').includes('冬野菜と鮭の簡単クリーム煮'), `Sat = ${satAddedGemini.join(' / ')}`);
+
+    // Clean up Gemini API key before exhaustive click test
+    await page.click('[data-tab="settings"]');
+    await page.waitForTimeout(100);
+    await page.click('#clear-gemini-key-btn');
+    await page.waitForTimeout(100);
+    await page.click('[data-tab="planner"]');
+    await page.waitForTimeout(150);
 
 
     // SECTION 10: EXHAUSTIVE ALL-CLICKABLE UI COMPONENTS CLICK TEST

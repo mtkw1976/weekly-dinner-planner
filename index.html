@@ -35,7 +35,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="brand-title">献立＆買い物ノート ✨</span>
-          <span class="version-badge">v3.2.0</span>
+          <span class="version-badge">v3.3.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -155,6 +155,7 @@
           </div>
           <div id="planner-suggestions-body" style="margin-top:10px;">
             <div id="planner-suggestions-list" class="planner-suggestions-list"></div>
+            <div id="planner-gemini-suggestion" class="gemini-suggestion-box"></div>
           </div>
         </div>
 
@@ -253,6 +254,7 @@
               </div>
             </div>
           </div>
+          <div id="history-gemini-suggestion" class="gemini-suggestion-box" style="margin-bottom:12px;"></div>
           <div id="history-suggestions-container"></div>
         </div>
 
@@ -416,6 +418,30 @@
               <li>2人目の端末には「設定をコピー（パートナー端末用）」を送り、貼り付けて自分の Google アカウントでログインするだけです（詳細は <code>CLOUD_SETUP.md</code> 参照）。</li>
             </ol>
           </details>
+        </div>
+
+        <!-- Gemini API Settings Card -->
+        <div class="history-card" style="margin-bottom:20px;border-color:#ddd6fe;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <i data-lucide="sparkles" style="width:24px;height:24px;color:#8b5cf6;"></i>
+              <h3 style="font-size:1.05rem;font-weight:700;">Gemini 季節メニュー提案設定</h3>
+            </div>
+            <span id="gemini-key-status" class="suggestion-pill">未設定</span>
+          </div>
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:12px;">
+            Google Gemini API キーを設定すると、現在の季節に合った「簡単にできる夕食メニュー（食材リスト付き）」を AI がリアルタイムに1品提案します。<br>
+            <span style="font-size:0.78rem;">※ APIキーはこの端末のブラウザ（localStorage）にのみ保存され、クラウドDBには送信されません。</span>
+          </p>
+          <div class="form-group" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:0;">
+            <input type="password" id="gemini-api-key-input" class="form-input" placeholder="AIzaSy... (Gemini API Key)" style="flex:2;min-width:200px;font-family:Consolas, monospace;font-size:0.85rem;">
+            <button type="button" id="save-gemini-key-btn" class="btn btn-indigo btn-sm" style="padding:8px 14px;font-weight:700;">
+              <i data-lucide="save" style="width:14px;height:14px;"></i> 保存
+            </button>
+            <button type="button" id="clear-gemini-key-btn" class="btn btn-secondary btn-sm" style="padding:8px 12px;color:#f43f5e;border-color:rgba(244,63,94,0.3);">
+              <i data-lucide="trash-2" style="width:14px;height:14px;"></i> 削除
+            </button>
+          </div>
         </div>
 
         <!-- Debug Mode & Inspection Card -->

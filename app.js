@@ -466,6 +466,11 @@ class AppState {
     this.editingCatalogKey = null;
     this.editingCatalogRating = 5;
     this.editingCatalogIngredients = [];
+    this.geminiApiKey = localStorage.getItem('gemini_api_key') || '';
+    this.geminiSeasonalDish = null;
+    this.geminiLoading = false;
+    this.geminiError = '';
+    this.geminiRecentTitles = [];
     this.rankingSearchQuery = '';
     this.suggestionMinDays = 14;
     this.suggestionsCollapsed = localStorage.getItem('suggestions_collapsed') === 'true';
@@ -1125,7 +1130,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.2.0',
+      version: '3.3.0',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -2260,10 +2265,6 @@ function renderPlannerSuggestionsCard() {
   if (!card || !body || !listEl) return;
 
   const { items, isFallback } = getOverdueDishSuggestions({ minDays: state.suggestionMinDays || 14 });
-  if (items.length === 0) {
-    card.style.display = 'none';
-    return;
-  }
 
   card.style.display = 'block';
   body.style.display = state.suggestionsCollapsed ? 'none' : 'block';
@@ -2271,42 +2272,284 @@ function renderPlannerSuggestionsCard() {
     toggleBtn.innerHTML = `<i data-lucide="${state.suggestionsCollapsed ? 'chevron-down' : 'chevron-up'}" style="width:12px;height:12px;"></i>`;
   }
   if (badgeEl) {
-    badgeEl.innerText = isFallback
-      ? '今週未登録からおすすめ'
-      : `${state.suggestionMinDays}日以上ごぶさた (${items.length}品)`;
+    if (items.length === 0) {
+      badgeEl.innerText = '季節のおすすめあり';
+    } else {
+      badgeEl.innerText = isFallback
+        ? '今週未登録からおすすめ'
+        : `${state.suggestionMinDays}日以上ごぶさた (${items.length}品)`;
+    }
   }
 
-  const startIdx = items.length > 3 ? (state.suggestionShuffleOffset % items.length) : 0;
-  const picked = [];
-  for (let i = 0; i < Math.min(3, items.length); i++) {
-    picked.push(items[(startIdx + i) % items.length]);
-  }
+  if (items.length === 0) {
+    listEl.innerHTML = '';
+  } else {
+    const startIdx = items.length > 3 ? (state.suggestionShuffleOffset % items.length) : 0;
+    const picked = [];
+    for (let i = 0; i < Math.min(3, items.length); i++) {
+      picked.push(items[(startIdx + i) % items.length]);
+    }
 
-  listEl.innerHTML = picked.map((item) => `
-    <div class="suggestion-mini-row">
-      <div style="min-width:0;flex:1;">
-        <div style="font-weight:800;font-size:0.88rem;color:#372e2d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          ${escapeHtml(item.title)}
+    listEl.innerHTML = picked.map((item) => `
+      <div class="suggestion-mini-row">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:0.88rem;color:#372e2d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            ${escapeHtml(item.title)}
+          </div>
+          <div style="font-size:0.74rem;color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
+            <span class="overdue-days-pill">${item.daysSinceLast}日ぶり</span>
+            <span>採用 ${item.count}回</span>
+            <span style="color:#f59e0b;font-weight:700;">★${item.avgRating}</span>
+          </div>
         </div>
-        <div style="font-size:0.74rem;color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
-          <span class="overdue-days-pill">${item.daysSinceLast}日ぶり</span>
-          <span>採用 ${item.count}回</span>
-          <span style="color:#f59e0b;font-weight:700;">★${item.avgRating}</span>
-        </div>
+        <button type="button" class="btn btn-indigo btn-sm add-suggested-dish-btn" data-dish-key="${escapeHtml(item.key)}" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
+          <i data-lucide="plus" style="width:12px;height:12px;"></i> 今週に追加
+        </button>
       </div>
-      <button type="button" class="btn btn-indigo btn-sm add-suggested-dish-btn" data-dish-key="${escapeHtml(item.key)}" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
-        <i data-lucide="plus" style="width:12px;height:12px;"></i> 今週に追加
-      </button>
-    </div>
-  `).join('');
+    `).join('');
 
-  listEl.querySelectorAll('.add-suggested-dish-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dishKey = btn.getAttribute('data-dish-key');
-      const target = computeDishAnalytics().find((d) => d.key === dishKey);
-      if (target) openAddCatalogDishModal(target);
+    listEl.querySelectorAll('.add-suggested-dish-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dishKey = btn.getAttribute('data-dish-key');
+        const target = computeDishAnalytics().find((d) => d.key === dishKey);
+        if (target) openAddCatalogDishModal(target);
+      });
     });
+  }
+
+  renderGeminiSeasonalSuggestionSlot('planner-gemini-suggestion');
+}
+
+function getCurrentSeasonInfo() {
+  const month = new Date().getMonth() + 1;
+  if (month >= 3 && month <= 5) return { month, season: '春' };
+  if (month >= 6 && month <= 8) return { month, season: '夏' };
+  if (month >= 9 && month <= 11) return { month, season: '秋' };
+  return { month, season: '冬' };
+}
+
+function parseGeminiJsonPayload(rawText) {
+  if (!rawText || typeof rawText !== 'string') return null;
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  return JSON.parse(cleaned);
+}
+
+async function fetchGeminiSeasonalDish() {
+  const apiKey = (state.geminiApiKey || '').trim();
+  if (!apiKey) {
+    state.geminiError = 'Gemini APIキーが設定されていません。';
+    renderGeminiSuggestionContainers();
+    return;
+  }
+
+  state.geminiLoading = true;
+  state.geminiError = '';
+  renderGeminiSuggestionContainers();
+
+  try {
+    const { month, season } = getCurrentSeasonInfo();
+    const storesList = (state.stores || []).map((s) => `${s.id}:${s.name}`).join(', ');
+    const excludeList = (state.geminiRecentTitles || []).slice(-5);
+    const excludePrompt = excludeList.length > 0
+      ? `なお、次の料理は直近で提案済みなので避けてください: ${excludeList.join('、')}`
+      : '';
+
+    const prompt = [
+      `現在は${month}月（${season}）です。日本の家庭の夕食向けに、忙しい日でも簡単に作れる${season}の季節の料理を1品だけ提案してください。`,
+      excludePrompt,
+      `利用可能な購入スーパーID一覧: [${storesList}]`,
+      '以下のJSONオブジェクト形式のみで回答してください（説明文やMarkdownは不要）:',
+      '{',
+      '  "title": "料理名（例: 白菜と豚バラのレンジ蒸し）",',
+      '  "memo": "調理のコツや所要時間の短いメモ（30文字以内）",',
+      '  "ingredients": [',
+      '    { "name": "食材名と分量目安（例: 白菜 1/4玉）", "storeId": "上記スーパーIDのいずれか（不明ならother）" }',
+      '  ]',
+      '}'
+    ].filter(Boolean).join('\n');
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.9
+        }
+      })
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Gemini APIエラー (${res.status})${errBody ? ': ' + errBody.slice(0, 120) : ''}`);
+    }
+
+    const data = await res.json();
+    const text = data && data.candidates && data.candidates[0] &&
+      data.candidates[0].content && data.candidates[0].content.parts &&
+      data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
+    const parsed = parseGeminiJsonPayload(text);
+
+    if (!parsed || typeof parsed.title !== 'string' || !parsed.title.trim()) {
+      throw new Error('Geminiからの応答データを解析できませんでした。');
+    }
+
+    const validStoreIds = new Set((state.stores || []).map((s) => s.id));
+    const defaultStoreId = (state.stores && state.stores[0]) ? state.stores[0].id : 'other';
+    const cleanIngredients = Array.isArray(parsed.ingredients)
+      ? parsed.ingredients
+          .filter((i) => i && typeof i.name === 'string' && i.name.trim() !== '')
+          .map((i) => ({
+            name: i.name.trim(),
+            storeId: validStoreIds.has(i.storeId) ? i.storeId : defaultStoreId
+          }))
+      : [];
+
+    const dishTitle = parsed.title.trim();
+    state.geminiSeasonalDish = {
+      key: makeCatalogKey(dishTitle),
+      title: dishTitle,
+      lastMemo: typeof parsed.memo === 'string' ? parsed.memo.trim() : '',
+      lastRating: 5,
+      lastIngredients: cleanIngredients,
+      seasonLabel: `${month}月・${season}の簡単メニュー`
+    };
+    state.geminiRecentTitles.push(dishTitle);
+    if (state.geminiRecentTitles.length > 10) {
+      state.geminiRecentTitles = state.geminiRecentTitles.slice(-10);
+    }
+  } catch (err) {
+    console.warn('Gemini seasonal dish fetch error:', err);
+    state.geminiError = err && err.message ? err.message : '季節メニューの取得に失敗しました。';
+  } finally {
+    state.geminiLoading = false;
+    renderGeminiSuggestionContainers();
+  }
+}
+
+function renderGeminiSuggestionContainers() {
+  renderGeminiSeasonalSuggestionSlot('planner-gemini-suggestion');
+  renderGeminiSeasonalSuggestionSlot('history-gemini-suggestion');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function renderGeminiSeasonalSuggestionSlot(containerId) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+
+  const hasKey = Boolean((state.geminiApiKey || '').trim());
+  const { season } = getCurrentSeasonInfo();
+
+  if (!hasKey) {
+    container.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="gemini-badge"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Gemini ${escapeHtml(season)}の簡単メニュー</span>
+          </div>
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">
+            設定タブで Gemini API キーを登録すると、季節の簡単メニュー（食材付き）をAIが提案します。
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm gemini-open-settings-btn" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
+          <i data-lucide="settings" style="width:12px;height:12px;"></i> 設定へ
+        </button>
+      </div>
+    `;
+    container.querySelector('.gemini-open-settings-btn')?.addEventListener('click', () => {
+      switchTab('settings');
+      setTimeout(() => document.getElementById('gemini-api-key-input')?.focus(), 100);
+    });
+    return;
+  }
+
+  if (state.geminiLoading) {
+    container.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;font-size:0.82rem;font-weight:700;color:#6d28d9;padding:4px 0;">
+        <i data-lucide="loader-2" class="spin" style="width:15px;height:15px;"></i>
+        <span>Gemini が${escapeHtml(season)}の簡単メニューを考案中...</span>
+      </div>
+    `;
+    return;
+  }
+
+  if (state.geminiError) {
+    container.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <span class="gemini-badge"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Gemini ${escapeHtml(season)}の簡単メニュー</span>
+          <div style="font-size:0.76rem;color:#e11d48;margin-top:4px;word-break:break-word;">${escapeHtml(state.geminiError)}</div>
+        </div>
+        <button type="button" class="btn btn-indigo btn-sm gemini-fetch-btn" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
+          <i data-lucide="refresh-cw" style="width:12px;height:12px;"></i> 再試行
+        </button>
+      </div>
+    `;
+    container.querySelector('.gemini-fetch-btn')?.addEventListener('click', fetchGeminiSeasonalDish);
+    return;
+  }
+
+  const dish = state.geminiSeasonalDish;
+  if (!dish) {
+    container.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <span class="gemini-badge"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Gemini ${escapeHtml(season)}の簡単メニュー</span>
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">
+            今の季節にぴったりの簡単レシピ＆食材をAIが1品提案します。
+          </div>
+        </div>
+        <button type="button" class="btn btn-indigo btn-sm gemini-fetch-btn" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
+          <i data-lucide="sparkles" style="width:12px;height:12px;"></i> 季節メニューを提案
+        </button>
+      </div>
+    `;
+    container.querySelector('.gemini-fetch-btn')?.addEventListener('click', fetchGeminiSeasonalDish);
+    return;
+  }
+
+  const ings = Array.isArray(dish.lastIngredients) ? dish.lastIngredients : [];
+  container.innerHTML = `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div style="min-width:0;flex:1;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+          <span class="gemini-badge"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Gemini ${escapeHtml(dish.seasonLabel || season)}</span>
+        </div>
+        <div class="gemini-dish-title" style="font-weight:800;font-size:0.92rem;color:#372e2d;">
+          ${escapeHtml(dish.title)}
+        </div>
+        ${dish.lastMemo ? `
+          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">
+            💡 ${escapeHtml(dish.lastMemo)}
+          </div>
+        ` : ''}
+        ${ings.length > 0 ? `
+          <div class="gemini-ing-list">
+            ${ings.map((ing) => `<span class="gemini-ing-chip">${escapeHtml(ing.name)}</span>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;flex-shrink:0;">
+        <button type="button" class="btn btn-indigo btn-sm gemini-add-to-week-btn" style="font-size:0.74rem;padding:5px 10px;white-space:nowrap;">
+          <i data-lucide="plus" style="width:12px;height:12px;"></i> 今週に追加
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm gemini-fetch-btn" style="font-size:0.72rem;padding:4px 8px;white-space:nowrap;">
+          <i data-lucide="refresh-cw" style="width:11px;height:11px;"></i> 別のを提案
+        </button>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('.gemini-add-to-week-btn')?.addEventListener('click', () => {
+    openAddCatalogDishModal(dish);
   });
+  container.querySelector('.gemini-fetch-btn')?.addEventListener('click', fetchGeminiSeasonalDish);
 }
 
 function switchHistorySubtab(subtabId) {
@@ -2663,6 +2906,7 @@ function renderHistorySuggestionsList() {
   });
 
   const { items, isFallback } = getOverdueDishSuggestions({ minDays: state.suggestionMinDays || 0 });
+  renderGeminiSeasonalSuggestionSlot('history-gemini-suggestion');
 
   if (items.length === 0) {
     container.innerHTML = `
@@ -2830,6 +3074,18 @@ function renderSettingsPage() {
   }
 
   renderStoreTagsManageList();
+
+  const geminiInput = document.getElementById('gemini-api-key-input');
+  const geminiStatus = document.getElementById('gemini-key-status');
+  if (geminiInput && document.activeElement !== geminiInput) {
+    geminiInput.value = state.geminiApiKey || '';
+  }
+  if (geminiStatus) {
+    const hasKey = Boolean((state.geminiApiKey || '').trim());
+    geminiStatus.innerText = hasKey ? '設定済み' : '未設定';
+    geminiStatus.style.background = hasKey ? '#ecfdf5' : '#fff0f3';
+    geminiStatus.style.color = hasKey ? '#059669' : '#be123c';
+  }
 
   const debugToggle = document.getElementById('debug-mode-toggle');
   const debugPanel = document.getElementById('debug-panel');
@@ -3492,6 +3748,38 @@ function setupEventListeners() {
   }
 
   // Debug Mode Handlers
+  const saveGeminiKeyBtn = document.getElementById('save-gemini-key-btn');
+  if (saveGeminiKeyBtn) {
+    saveGeminiKeyBtn.addEventListener('click', () => {
+      const keyInput = document.getElementById('gemini-api-key-input');
+      const keyVal = keyInput ? keyInput.value.trim() : '';
+      if (!keyVal) {
+        alert('Gemini API キーを入力してください。');
+        if (keyInput) keyInput.focus();
+        return;
+      }
+      state.geminiApiKey = keyVal;
+      state.geminiError = '';
+      localStorage.setItem('gemini_api_key', keyVal);
+      renderApp();
+      showToast('Gemini API キーを保存しました ✨');
+    });
+  }
+
+  const clearGeminiKeyBtn = document.getElementById('clear-gemini-key-btn');
+  if (clearGeminiKeyBtn) {
+    clearGeminiKeyBtn.addEventListener('click', () => {
+      state.geminiApiKey = '';
+      state.geminiSeasonalDish = null;
+      state.geminiError = '';
+      localStorage.removeItem('gemini_api_key');
+      const keyInput = document.getElementById('gemini-api-key-input');
+      if (keyInput) keyInput.value = '';
+      renderApp();
+      showToast('Gemini API キーを削除しました');
+    });
+  }
+
   const debugToggle = document.getElementById('debug-mode-toggle');
   if (debugToggle) {
     debugToggle.addEventListener('change', (e) => {
