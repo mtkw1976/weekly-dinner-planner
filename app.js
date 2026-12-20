@@ -36,6 +36,24 @@ const DAY_KEY_TO_JS_DAY = {
   sat: 6
 };
 
+const COLOR_VISION_MODES = {
+  standard: { label: '標準（C型・パステルテーマ）', themeColor: '#ff4d6d' },
+  protan: { label: 'P型（1型色覚）', themeColor: '#0072b2' },
+  deutan: { label: 'D型（2型色覚）', themeColor: '#0072b2' },
+  tritan: { label: 'T型（3型色覚）', themeColor: '#c81e4a' },
+  monochrome: { label: 'A型 / 高コントラスト', themeColor: '#111827' },
+};
+
+function applyColorVisionMode(mode) {
+  const validMode = Object.prototype.hasOwnProperty.call(COLOR_VISION_MODES, mode) ? mode : 'standard';
+  document.documentElement.setAttribute('data-color-vision', validMode);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', COLOR_VISION_MODES[validMode].themeColor);
+  }
+  return validMode;
+}
+
 function formatDateToISO(d) {
   const target = (d instanceof Date && !isNaN(d)) ? d : new Date();
   const year = target.getFullYear();
@@ -485,6 +503,7 @@ class AppState {
     this.editingDayKey = null;
     this.editingSourceDayKey = null;
     this.editingDayData = null;
+    this.colorVisionMode = localStorage.getItem('color_vision_mode') || 'standard';
     this.debugMode = localStorage.getItem('gdrive_debug_mode') === 'true';
     this.lastDebugData = null;
 
@@ -1135,7 +1154,7 @@ class AppState {
 
   exportAllData() {
     return {
-      version: '3.3.4',
+      version: '3.4.0',
       exportedAt: new Date().toISOString(),
       startDayOfWeek: this.startDayOfWeek,
       selectedWeekStartDate: this.selectedWeekStartDate,
@@ -1198,6 +1217,7 @@ window.formatBackupDisplayName = formatBackupDisplayName;
 
 // Initialize App & Event Listeners
 async function initApp() {
+  state.colorVisionMode = applyColorVisionMode(state.colorVisionMode);
   renderApp();
   setupNavigation();
   setupEventListeners();
@@ -1518,7 +1538,7 @@ function renderPlannerPage() {
         dishesHtml += `
           <div class="planner-dish-item" style="${dIdx > 0 ? 'margin-top:14px;padding-top:14px;border-top:1px dashed #fecdd3;' : ''}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-              <div class="menu-title" style="font-size:1.05rem;font-weight:800;color:#372e2d;">
+              <div class="menu-title" style="font-size:1.05rem;font-weight:800;color:var(--text-main);">
                 ${escapeHtml(dish.title || '（未登録）')}
               </div>
               ${renderStarRatingHtml(dish.rating || 5, dayInfo.key, dish.id)}
@@ -1763,7 +1783,7 @@ function renderShoppingPage() {
           ${items.map((item, idx) => `
             <div class="shopping-item-row ${item.checked ? 'checked' : ''}" draggable="true" data-store-id="${store.id}" data-idx="${idx}">
               <div class="shopping-item-left">
-                <div class="drag-handle" title="ドラッグして順序を移動" style="cursor:grab;padding:2px 4px;color:#a39594;display:flex;align-items:center;">
+                <div class="drag-handle" title="ドラッグして順序を移動" style="cursor:grab;padding:2px 4px;color:var(--text-subtle);display:flex;align-items:center;">
                   <i data-lucide="grip-vertical" style="width:16px;height:16px;"></i>
                 </div>
                 <div class="custom-checkbox ${item.checked ? 'checked' : ''}" 
@@ -2054,7 +2074,7 @@ function renderExtraShoppingItems() {
         <div class="ingredient-chip ${item.checked ? 'checked' : ''}" style="padding:6px 12px;display:inline-flex;align-items:center;gap:6px;${item.checked ? 'opacity:0.6;text-decoration:line-through;' : ''}">
           <span>${escapeHtml(item.name)}</span>
           <span class="store-tag ${store.cssClass || 'tag-other'}" style="${store.color ? `background-color: ${store.color};` : ''}">${escapeHtml(store.name)}</span>
-          <button type="button" class="delete-extra-btn" data-idx="${idx}" style="background:none;border:none;color:#f43f5e;cursor:pointer;padding:2px;" title="削除">
+          <button type="button" class="delete-extra-btn" data-idx="${idx}" style="background:none;border:none;color:var(--accent-danger);cursor:pointer;padding:2px;" title="削除">
             <i data-lucide="x" style="width:12px;height:12px;"></i>
           </button>
         </div>
@@ -2298,7 +2318,7 @@ function renderPlannerSuggestionsCard() {
     listEl.innerHTML = picked.map((item) => `
       <div class="suggestion-mini-row">
         <div style="min-width:0;flex:1;">
-          <div style="font-weight:800;font-size:0.88rem;color:#372e2d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          <div style="font-weight:800;font-size:0.88rem;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
             ${escapeHtml(item.title)}
           </div>
           <div style="font-size:0.74rem;color:var(--text-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
@@ -2739,7 +2759,7 @@ function renderGeminiSeasonalSuggestionSlot(containerId) {
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
           <span class="gemini-badge"><i data-lucide="sparkles" style="width:11px;height:11px;"></i> Gemini ${escapeHtml(dish.seasonLabel || season)}</span>
         </div>
-        <div class="gemini-dish-title" style="font-weight:800;font-size:0.92rem;color:#372e2d;">
+        <div class="gemini-dish-title" style="font-weight:800;font-size:0.92rem;color:var(--text-main);">
           ${escapeHtml(dish.title)}
         </div>
         ${dish.lastMemo ? `
@@ -2867,7 +2887,7 @@ function renderHistoryCatalogList() {
       <div class="catalog-dish-card" data-catalog-key="${escapeHtml(cat.key)}">
         <div class="catalog-dish-header">
           <div style="min-width:0;flex:1;">
-            <div style="font-weight:800;font-size:0.96rem;color:#372e2d;word-break:break-word;">
+            <div style="font-weight:800;font-size:0.96rem;color:var(--text-main);word-break:break-word;">
               ${escapeHtml(cat.title)}
             </div>
             <div style="font-size:0.75rem;color:var(--text-muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px;">
@@ -2883,7 +2903,7 @@ function renderHistoryCatalogList() {
             <button type="button" class="btn btn-indigo btn-sm add-catalog-to-week-btn" data-dish-key="${escapeHtml(cat.key)}" style="font-size:0.75rem;padding:5px 9px;">
               <i data-lucide="plus" style="width:12px;height:12px;"></i> 今週へ
             </button>
-            <button type="button" class="btn btn-secondary btn-sm delete-catalog-dish-btn" data-dish-key="${escapeHtml(cat.key)}" title="削除" aria-label="料理を削除" style="color:#f43f5e;border-color:rgba(244,63,94,0.3);padding:5px 8px;">
+            <button type="button" class="btn btn-secondary btn-sm delete-catalog-dish-btn" data-dish-key="${escapeHtml(cat.key)}" title="削除" aria-label="料理を削除" style="color:var(--accent-danger);border-color:var(--accent-danger-border);padding:5px 8px;">
               <i data-lucide="trash-2" style="width:13px;height:13px;"></i>
             </button>
           </div>
@@ -2972,7 +2992,7 @@ function renderCatalogModalIngredients() {
           <option value="${s.id}" ${(ing.storeId || defaultStoreId) === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>
         `).join('')}
       </select>
-      <button type="button" class="btn btn-secondary btn-sm remove-catalog-ing-btn" data-ing-idx="${idx}" title="食材を削除" aria-label="食材を削除" style="color:#f43f5e;padding:6px 8px;flex-shrink:0;">
+      <button type="button" class="btn btn-secondary btn-sm remove-catalog-ing-btn" data-ing-idx="${idx}" title="食材を削除" aria-label="食材を削除" style="color:var(--accent-danger);padding:6px 8px;flex-shrink:0;">
         <i data-lucide="trash-2" style="width:14px;height:14px;"></i>
       </button>
     </div>
@@ -3089,7 +3109,7 @@ function renderHistoryRankingList() {
           <div class="rank-badge ${rankClass}">${rankNum}</div>
           <div style="min-width:0;flex:1;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="ranking-dish-title" style="font-weight:800;font-size:0.95rem;color:#372e2d;">${escapeHtml(item.title)}</span>
+              <span class="ranking-dish-title" style="font-weight:800;font-size:0.95rem;color:var(--text-main);">${escapeHtml(item.title)}</span>
               <span class="ranking-count-pill">${item.count}回</span>
             </div>
             <div style="font-size:0.76rem;color:var(--text-muted);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -3144,7 +3164,7 @@ function renderHistorySuggestionsList() {
     <div class="ranking-card suggestion-card" data-dish-key="${escapeHtml(item.key)}">
       <div style="min-width:0;flex:1;">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="suggestion-dish-title" style="font-weight:800;font-size:0.95rem;color:#372e2d;">${escapeHtml(item.title)}</span>
+          <span class="suggestion-dish-title" style="font-weight:800;font-size:0.95rem;color:var(--text-main);">${escapeHtml(item.title)}</span>
           <span class="overdue-days-pill">${item.daysSinceLast}日ぶり</span>
         </div>
         <div style="font-size:0.76rem;color:var(--text-muted);margin-top:3px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -3198,7 +3218,7 @@ function renderHistoryArchiveList() {
             <button class="btn btn-indigo btn-sm restore-hist-btn" data-hist-id="${hist.id}">
               <i data-lucide="copy" style="width:14px;height:14px;"></i> 今週に複製
             </button>
-            <button class="btn btn-secondary btn-sm delete-hist-btn" data-hist-id="${hist.id}" style="color:#f43f5e;border-color:rgba(244,63,94,0.3);">
+            <button class="btn btn-secondary btn-sm delete-hist-btn" data-hist-id="${hist.id}" style="color:var(--accent-danger);border-color:var(--accent-danger-border);">
               <i data-lucide="trash-2" style="width:14px;height:14px;"></i> 削除
             </button>
           </div>
@@ -3291,6 +3311,11 @@ function renderSettingsPage() {
     startDaySelect.value = state.startDayOfWeek || 'mon';
   }
 
+  const colorVisionSelect = document.getElementById('color-vision-select');
+  if (colorVisionSelect) {
+    colorVisionSelect.value = COLOR_VISION_MODES[state.colorVisionMode] ? state.colorVisionMode : 'standard';
+  }
+
   renderStoreTagsManageList();
 
   const geminiInput = document.getElementById('gemini-api-key-input');
@@ -3350,7 +3375,7 @@ function renderStoreTagsManageList() {
   container.innerHTML = sortedStores.map(store => `
     <div class="ingredient-chip" style="padding:6px 12px;display:inline-flex;align-items:center;gap:6px;">
       <span class="store-tag ${store.cssClass || 'tag-other'}" style="${store.color ? `background-color: ${store.color};` : ''}">${escapeHtml(store.name)}</span>
-      <button class="delete-store-btn" data-store-id="${store.id}" style="background:none;border:none;color:#f43f5e;cursor:pointer;display:inline-flex;align-items:center;padding:2px;" title="店舗タグ「${escapeHtml(store.name)}」を削除">
+      <button class="delete-store-btn" data-store-id="${store.id}" style="background:none;border:none;color:var(--accent-danger);cursor:pointer;display:inline-flex;align-items:center;padding:2px;" title="店舗タグ「${escapeHtml(store.name)}」を削除">
         <i data-lucide="x" style="width:14px;height:14px;"></i>
       </button>
     </div>
@@ -3448,6 +3473,18 @@ function setupEventListeners() {
       renderApp();
       const selectedDayObj = DAYS_OF_WEEK_BASE.find(d => d.key === state.startDayOfWeek);
       showToast(`献立の開始曜日を「${selectedDayObj ? selectedDayObj.label : ''}」に変更しました！`);
+    });
+  }
+
+  // Color vision mode setting handler (local per device)
+  const colorVisionSelect = document.getElementById('color-vision-select');
+  if (colorVisionSelect) {
+    colorVisionSelect.addEventListener('change', (e) => {
+      const nextMode = applyColorVisionMode(e.target.value);
+      state.colorVisionMode = nextMode;
+      localStorage.setItem('color_vision_mode', nextMode);
+      const label = COLOR_VISION_MODES[nextMode]?.label || nextMode;
+      showToast(`配色モードを「${label}」に変更しました！`);
     });
   }
 
@@ -4411,9 +4448,9 @@ function renderModalDishesList() {
   state.editingDayData.dishes.forEach((dish, dIdx) => {
     const curDayKey = dish.dayKey || state.editingDayKey || state.editingSourceDayKey || 'mon';
     html += `
-      <div class="dish-edit-block" data-dish-idx="${dIdx}" style="background:#fff5f7;border:1px solid #fecdd3;border-radius:var(--radius-md);padding:14px;">
+      <div class="dish-edit-block" data-dish-idx="${dIdx}" style="background:var(--bg-primary);border:1px solid var(--border-strong);border-radius:var(--radius-md);padding:14px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-          <div style="font-weight:800;font-size:0.95rem;color:#372e2d;display:flex;align-items:center;gap:8px;">
+          <div style="font-weight:800;font-size:0.95rem;color:var(--text-main);display:flex;align-items:center;gap:8px;">
             <span>メニュー品目 #${dIdx + 1}</span>
             <div style="display:inline-flex;align-items:center;gap:4px;background:#ffffff;padding:2px 8px;border-radius:12px;border:1px solid #fbcfe8;">
               <span style="font-size:0.75rem;font-weight:700;color:var(--accent-rose);">配置先:</span>
@@ -4429,7 +4466,7 @@ function renderModalDishesList() {
             </div>
           </div>
           ${state.editingDayData.dishes.length > 1 ? `
-            <button type="button" class="btn btn-secondary btn-sm remove-dish-btn" data-dish-idx="${dIdx}" style="color:#f43f5e;font-size:0.75rem;padding:3px 8px;border-color:rgba(244,63,94,0.3);">
+            <button type="button" class="btn btn-secondary btn-sm remove-dish-btn" data-dish-idx="${dIdx}" style="color:var(--accent-danger);font-size:0.75rem;padding:3px 8px;border-color:var(--accent-danger-border);">
               <i data-lucide="trash-2" style="width:12px;height:12px;"></i> 品目を削除
             </button>
           ` : ''}
@@ -4460,7 +4497,7 @@ function renderModalDishesList() {
         <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;margin-bottom:6px;">
           <span style="font-size:0.82rem;font-weight:700;color:var(--text-muted);">必要食材と購入スーパー</span>
           <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" class="btn btn-secondary btn-sm clear-dish-ings-btn" data-dish-idx="${dIdx}" style="color:#f43f5e;font-size:0.72rem;padding:2px 6px;">
+            <button type="button" class="btn btn-secondary btn-sm clear-dish-ings-btn" data-dish-idx="${dIdx}" style="color:var(--accent-danger);font-size:0.72rem;padding:2px 6px;">
               一括全削除
             </button>
             <button type="button" class="btn btn-secondary btn-sm add-dish-ing-btn" data-dish-idx="${dIdx}" title="食材を追加" aria-label="食材を追加" style="color:var(--accent-rose);padding:4px 8px;min-width:28px;height:26px;">
@@ -4478,7 +4515,7 @@ function renderModalDishesList() {
                   <option value="${s.id}" ${ing.storeId === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>
                 `).join('')}
               </select>
-              <button type="button" class="btn btn-secondary btn-sm remove-ing-btn" data-dish-idx="${dIdx}" data-ing-idx="${iIdx}" title="食材を削除" aria-label="食材を削除" style="color:#f43f5e;padding:6px 8px;flex-shrink:0;">
+              <button type="button" class="btn btn-secondary btn-sm remove-ing-btn" data-dish-idx="${dIdx}" data-ing-idx="${iIdx}" title="食材を削除" aria-label="食材を削除" style="color:var(--accent-danger);padding:6px 8px;flex-shrink:0;">
                 <i data-lucide="trash-2" style="width:14px;height:14px;"></i>
               </button>
             </div>

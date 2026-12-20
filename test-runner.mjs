@@ -64,7 +64,7 @@ server.listen(8080, async () => {
     // SECTION 1: SYSTEM INITIALIZATION & VERSION VERIFICATION
     console.log('--- 1. SYSTEM INITIALIZATION & VERSION ---');
     const versionText = await page.locator('.version-badge').innerText();
-    assertTest('App Version Badge', versionText === 'v3.3.4', `Version = ${versionText}`);
+    assertTest('App Version Badge', versionText === 'v3.4.0', `Version = ${versionText}`);
     assertTest('Uncaught JS Page Errors', pageErrors.length === 0, `Error count = ${pageErrors.length}`);
 
     const plannerCardsCount = await page.locator('.dinner-card').count();
@@ -808,6 +808,35 @@ server.listen(8080, async () => {
 
     await page.click('[data-tab="planner"]');
     await page.waitForTimeout(300);
+
+    // SECTION 10.5: COLOR VISION DEFICIENCY (CUD) THEME SETTINGS
+    console.log('\n--- 10.5. COLOR VISION DEFICIENCY (CUD) THEME SETTINGS ---');
+    await page.click('[data-tab="settings"]');
+    await page.waitForTimeout(200);
+    const cvdModes = ['protan', 'deutan', 'tritan', 'monochrome'];
+    for (const mode of cvdModes) {
+      await page.selectOption('#color-vision-select', mode);
+      await page.waitForTimeout(100);
+      const attrVal = await page.evaluate(() => document.documentElement.getAttribute('data-color-vision'));
+      assertTest(`Color Vision Mode Switch (${mode})`, attrVal === mode, `data-color-vision=${attrVal}`);
+    }
+
+    // Verify persistence across page reload
+    await page.selectOption('#color-vision-select', 'deutan');
+    await page.waitForTimeout(150);
+    await page.reload();
+    await page.waitForTimeout(500);
+    const persistedAttr = await page.evaluate(() => document.documentElement.getAttribute('data-color-vision'));
+    await page.click('[data-tab="settings"]');
+    await page.waitForTimeout(200);
+    const persistedSelectVal = await page.locator('#color-vision-select').inputValue();
+    assertTest('Color Vision Mode Persists After Reload', persistedAttr === 'deutan' && persistedSelectVal === 'deutan', `attr=${persistedAttr}, select=${persistedSelectVal}`);
+
+    // Restore standard mode for baseline screenshot
+    await page.selectOption('#color-vision-select', 'standard');
+    await page.waitForTimeout(150);
+    await page.click('[data-tab="planner"]');
+    await page.waitForTimeout(250);
 
     assertTest('Exhaustive Interactive UI Component Clicks', totalClickedCount > 0, `Total interactive components clicked = ${totalClickedCount}`);
     assertTest('Zero Uncaught Errors After All Clicks', pageErrors.length === 0, `Uncaught errors = ${pageErrors.length}`);

@@ -18,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
   
-  <link rel="stylesheet" href="styles.css?v=3.3.4">
+  <link rel="stylesheet" href="styles.css?v=3.4.0">
   
   <!-- Lucide Icons CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
@@ -35,7 +35,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <span class="brand-title">献立＆買い物ノート ✨</span>
-          <span class="version-badge">v3.3.4</span>
+          <span class="version-badge">v3.4.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -77,7 +77,7 @@
               <i data-lucide="bookmark-plus" style="width:14px;height:14px;"></i>
               履歴に保存
             </button>
-            <button id="clear-all-plan-btn" class="btn btn-secondary btn-sm" style="color:#f43f5e;border-color:rgba(244,63,94,0.3);">
+            <button id="clear-all-plan-btn" class="btn btn-secondary btn-sm" style="color:var(--accent-danger);border-color:var(--accent-danger-border);">
               <i data-lucide="trash-2" style="width:14px;height:14px;"></i>
               献立を一括クリア
             </button>
@@ -90,10 +90,10 @@
             <i data-lucide="chevron-left" style="width:16px;height:16px;"></i> 前の週
           </button>
           
-          <div class="date-navigator" style="position:relative;display:inline-flex;align-items:center;gap:8px;padding:8px 16px;background:#ffffff;border:1px solid #ffe4e6;border-radius:var(--radius-full);box-shadow:0 2px 8px rgba(255,117,143,0.1);cursor:pointer;" title="クリックしてカレンダーから週を指定">
+          <div class="date-navigator" style="position:relative;display:inline-flex;align-items:center;gap:8px;padding:8px 16px;background:var(--bg-card);border:1px solid var(--border-color);border-radius:var(--radius-full);box-shadow:var(--shadow-sm);cursor:pointer;" title="クリックしてカレンダーから週を指定">
             <i data-lucide="calendar" style="width:18px;height:18px;color:var(--accent-rose);"></i>
-            <span id="planner-date-range" class="date-text" style="font-weight:800;font-size:0.92rem;color:#372e2d;">日付読込中...</span>
-            <i data-lucide="calendar-days" style="width:16px;height:16px;color:#ff758f;"></i>
+            <span id="planner-date-range" class="date-text" style="font-weight:800;font-size:0.92rem;color:var(--text-main);">日付読込中...</span>
+            <i data-lucide="calendar-days" style="width:16px;height:16px;color:var(--accent-rose-light);"></i>
             <input type="date" id="week-date-picker" style="position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;z-index:5;cursor:pointer;" title="日付を選んで週を指定">
           </div>
 
@@ -107,13 +107,13 @@
         </div>
 
         <!-- Non-Menu Extra Shopping Memo Card -->
-        <div class="history-card" style="margin-bottom:18px;background:#ffffff;border-color:#fecdd3;">
+        <div class="history-card" style="margin-bottom:18px;background:var(--bg-card);border-color:var(--border-strong);">
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
             <div style="display:flex;align-items:center;gap:8px;">
-              <i data-lucide="notebook-pen" style="width:20px;height:20px;color:#ff4d6d;"></i>
+              <i data-lucide="notebook-pen" style="width:20px;height:20px;color:var(--accent-rose);"></i>
               <h3 style="font-size:0.98rem;font-weight:700;">日常品・その他買い物メモ（献立以外）</h3>
             </div>
-            <button id="clear-extra-items-btn" class="btn btn-secondary btn-sm" style="font-size:0.75rem;color:#f43f5e;padding:4px 8px;">
+            <button id="clear-extra-items-btn" class="btn btn-secondary btn-sm" style="font-size:0.75rem;color:var(--accent-danger);padding:4px 8px;">
               <i data-lucide="trash-2" style="width:12px;height:12px;"></i> メモを一括削除
             </button>
           </div>
@@ -292,9 +292,9 @@
         </div>
 
         <!-- Week Start Day Settings Card -->
-        <div class="history-card" style="margin-bottom:20px;border-color:#ff758f;">
+        <div class="history-card" style="margin-bottom:20px;border-color:var(--border-focus);">
           <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
-            <i data-lucide="calendar-cog" style="width:24px;height:24px;color:#ff4d6d;"></i>
+            <i data-lucide="calendar-cog" style="width:24px;height:24px;color:var(--accent-rose);"></i>
             <h3 style="font-size:1.05rem;font-weight:700;">週の開始曜日・表示設定</h3>
           </div>
           <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:14px;">
@@ -312,6 +312,36 @@
               <option value="sat">土曜日スタート</option>
               <option value="sun">日曜日スタート</option>
             </select>
+          </div>
+        </div>
+
+        <!-- Color Vision Deficiency (CUD) Settings Card -->
+        <div class="history-card" style="margin-bottom:20px;border-color:var(--accent-info);">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+            <i data-lucide="palette" style="width:24px;height:24px;color:var(--accent-info);"></i>
+            <h3 style="font-size:1.05rem;font-weight:700;">色覚サポート（配色モード）</h3>
+          </div>
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:14px;">
+            色覚特性に合わせて、見分けやすい配色（カラーユニバーサルデザイン）に切り替えられます。この設定はこの端末にのみ保存されます。
+          </p>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label class="form-label" for="color-vision-select">色覚タイプの分類</label>
+            <select id="color-vision-select" class="form-select" style="max-width:340px;font-weight:700;">
+              <option value="standard">標準（C型・パステルテーマ）</option>
+              <option value="protan">P型（1型色覚・赤を区別しにくい方向け）</option>
+              <option value="deutan">D型（2型色覚・緑を区別しにくい方向け）</option>
+              <option value="tritan">T型（3型色覚・青/黄を区別しにくい方向け）</option>
+              <option value="monochrome">A型 / 高コントラスト（モノクロ・明度差重視）</option>
+            </select>
+          </div>
+
+          <div class="cvd-preview-row" aria-label="現在の配色プレビュー">
+            <span class="cvd-preview-pill" style="background:var(--accent-rose);color:#ffffff;">メイン</span>
+            <span class="cvd-preview-pill" style="background:var(--accent-emerald);color:#ffffff;">完了・同期</span>
+            <span class="cvd-preview-pill" style="background:var(--accent-amber-soft);color:var(--accent-amber-text);border:1px solid var(--accent-amber-border);">注意・おすすめ</span>
+            <span class="cvd-preview-pill" style="background:var(--bg-card);color:var(--accent-danger);border:1px solid var(--accent-danger-border);">削除・警告</span>
+            <span class="cvd-preview-pill" style="background:var(--accent-indigo);color:#ffffff;">履歴・AI</span>
           </div>
         </div>
 
@@ -564,7 +594,7 @@
       <div id="modal-dishes-container" style="display:flex;flex-direction:column;gap:16px;"></div>
 
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:10px;">
-        <button id="add-dish-block-btn" class="btn btn-secondary" style="width:100%;border-color:#ff4d6d;color:#ff4d6d;background:#fff0f3;font-weight:700;">
+        <button id="add-dish-block-btn" class="btn btn-secondary" style="width:100%;border-color:var(--accent-rose);color:var(--accent-rose);background:var(--bg-soft);font-weight:700;">
           <i data-lucide="plus-circle" style="width:16px;height:16px;"></i> メニュー（主菜・副菜・スープ等）を追加
         </button>
 
@@ -742,7 +772,7 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Main JavaScript App Loader -->
-  <script type="module" src="app.js?v=3.3.4"></script>
+  <script type="module" src="app.js?v=3.4.0"></script>
 
   <!-- PWA Service Worker Registration -->
   <script>
